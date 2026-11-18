@@ -27,6 +27,7 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
         pip config set global.index-url "$PIP_INDEX_URL"; \
         if [ -n "$PIP_TRUSTED_HOST" ]; then pip config set global.trusted-host "$PIP_TRUSTED_HOST"; fi; \
     fi; \
+    pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt && \
     rm -rf /opt/app-root/src/.cache/pip && \
     python -c "import fastapi, uvicorn, numpy, pptx, docx, extract_msg, pymongo, openpyxl, PIL, pdfplumber, bs4, lxml, langchain_azure_ai, langchain_openai, langchain_ollama, langchain_core, langchain_text_splitters, pydantic_settings, aiohttp, azure.storage.blob; print('dependency smoke test OK')"
