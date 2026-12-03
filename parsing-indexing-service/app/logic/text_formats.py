@@ -1,10 +1,10 @@
 """Text utilities, image pre-processing and email parsers.
 
 Everything here is a blocking, in-memory transform run via asyncio.to_thread.
-PAGE_BREAK is the page delimiter that logic/chunking.py splits on; Docling's
-markdown output does not use it, so heading-based chunking ignores it.
-Format-specific document extractors (PDF, DOCX, PPTX, XLSX, HTML) moved to
-parsing/extractors.py and are now handled by Docling.
+PAGE_BREAK is the page delimiter that logic/chunking.py splits on.
+Format-specific document extractors (PDF, DOCX, PPTX, XLSX, HTML) live in
+parsing/extractors.py and use pdfplumber, python-docx, python-pptx, openpyxl,
+and BeautifulSoup respectively.
 """
 import base64
 import codecs

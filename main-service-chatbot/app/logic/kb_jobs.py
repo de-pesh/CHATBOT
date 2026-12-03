@@ -57,7 +57,7 @@ def source_path(payload: dict) -> str:
 
 def file_fields(payload: dict) -> tuple[str, str, str]:
     """(file name, mimetype, uploading user) of a CREATE task. Raises ValueError naming what is missing."""
-    name = payload.get("name") or payload.get("file_name")
+    name = payload.get("name")
     mimetype = payload.get("mimetype")
     user_id = payload.get("user_id")
     if not name:

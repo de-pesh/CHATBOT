@@ -24,6 +24,7 @@ from app.logic.kb_jobs import (
     file_record_params,
     index_metadata,
     is_create,
+    should_ingest,
     source_path,
     stale_chunk_sets,
 )
@@ -53,7 +54,6 @@ async def _current_row(file_controller: FileController, file_id) -> FileInDB | N
 
 
 def _wanted(row: FileInDB | None) -> bool:
-    from app.logic.kb_jobs import should_ingest
     return should_ingest(row is not None, row is not None and row.is_active)
 
 
