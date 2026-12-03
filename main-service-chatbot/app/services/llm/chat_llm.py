@@ -84,8 +84,15 @@ class ChatLLM:
         return await self._invoke(client, messages)
 
     async def _invoke(self, client, messages: list):
+        if logger.isEnabledFor(logging.DEBUG):
+            for i, m in enumerate(messages):
+                logger.debug("[LLM-REQUEST] msg[%d] role=%s len=%d content=%.2000s",
+                             i, m.get("role"), len(m.get("content") or ""), m.get("content") or "")
         try:
             response = await client.ainvoke(_format_messages(messages))
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("[LLM-RESPONSE] len=%d content=%.1000s",
+                             len(response.content or ""), response.content or "")
             return response.content
         except Exception as e:
             logger.exception(f"Unexpected error querying the chat model: {e}")

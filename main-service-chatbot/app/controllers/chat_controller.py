@@ -266,6 +266,11 @@ async def process_chat_stream(
                 return
         questions, language, standalone = await rewrite_task
         turn.timer.lap("rephrase_ms")
+        # When the rewrite step returns no language (failed call, or the model said "Unknown"),
+        # fall back to script detection so Arabic-specific prompt rules and language reminders
+        # still fire rather than silently degrading to the generic "answer in the same language" line.
+        if language is None and turn._is_arabic_query():
+            language = "arabic"
 
         yield stage_event(STAGE_RETRIEVING)
         # The search runs beside the intent check rather than ahead of it: when the rewrite wins
@@ -328,7 +333,13 @@ async def process_chat_stream(
     # and so needs the passages' own text, not just the citation labels `sources` carries.
     cited_passages = cited_passage_texts(passages)
 
-    if not turn.needs_translation(language, response):
+    # Arabic fallback: passages came from English/mixed documents but the answer must reach
+    # the user in Arabic. If the LLM already wrote in Arabic (needs_translation returns False
+    # because arabic is in SOLE_LANGUAGE_OF_SCRIPT), skipping translate() would also skip the
+    # glossary pass — meaning framework-specific terms are replaced by generic dictionary Arabic.
+    # Force the translate step so the glossary-based terminology correction always runs for the
+    # fallback path, even when the answer script is already correct.
+    if not turn.needs_translation(language, response) and not turn._arabic_fallback:
         yield turn.finished(response, sources, cited_passages)
         return
     yield stage_event(STAGE_FINALISING)

@@ -1,10 +1,10 @@
 import functools
 import logging
 
-from app.config import get_settings
+from app.config import collection_name_for, get_settings
 from app.controllers.version_controller import sync_quietly
 from app.logic.files import extract_blob_path_from_url
-from app.models.files import FileCreate, FileInDB, ProcessingStatus
+from app.models.files import DocumentLanguage, FileCreate, FileInDB, ProcessingStatus
 from app.services.db.database_service import DatabaseService
 from app.services.db.stored_procedures import ALL_ROWS, StoredProcedures
 from app.services.kb import kb_service
@@ -90,9 +90,10 @@ class FileController:
                 file_data.mimetype,
                 file_data.file_path,
                 file_data.extracted_text_path,
-                True, # is_active is always True on creation
+                True,  # is_active is always True on creation
                 vector_store_file_id,
                 user_id,
+                file_data.document_language.value,
             ],
         )
         if not results or not results[0] or not results[0][0].get('id'):
@@ -165,14 +166,31 @@ class FileController:
             # whole delete because the vector store is unreachable would
             # leave the caller with no way to retry.
             try:
-                await kb_service.delete_document(get_settings(), file_details.vector_store_file_id)
+                settings = get_settings()
+                lang = (file_details.document_language or DocumentLanguage.EN).value
+                await kb_service.delete_document(
+                    settings,
+                    file_details.vector_store_file_id,
+                    collection_name=collection_name_for(lang, settings),
+                )
             except Exception as e:
                 logger.warning(
                     f"File {file_id} deleted, but removing vector_store_file_id="
                     f"{file_details.vector_store_file_id} from the knowledge base failed: {e}"
                 )
         # If the deleted file was the latest version, the one before it becomes the latest again.
-        await sync_quietly(self.db_service, get_settings(), file_details.document_key)
+        _lang = (file_details.document_language or DocumentLanguage.EN).value
+        _settings = get_settings()
+        await sync_quietly(
+            self.db_service, _settings, file_details.document_key,
+            collection_name=collection_name_for(_lang, _settings),
+        )
+        if _lang == DocumentLanguage.AR.value:
+            try:
+                from app.services.terminology_store import delete_terms
+                await delete_terms(_settings, file_id)
+            except Exception as e:
+                logger.warning(f"File {file_id} deleted, but removing its Arabic terminology failed: {e}")
         if self.storage and file_details.file_path:
             # Without this the stored object is left behind: on Azure that leaks
             # blobs; on a persistent volume it fills a fixed-size PVC.

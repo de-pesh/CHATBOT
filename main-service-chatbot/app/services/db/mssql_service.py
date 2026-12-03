@@ -168,7 +168,7 @@ class MSSQLService(DatabaseService):
             return await asyncio.to_thread(
                 self._call_procedure_sync, conn, procedure_name, parameters
             )
-        except (pytds.OperationalError, asyncio.CancelledError):
+        except (pytds.OperationalError, ConnectionError, asyncio.CancelledError):
             replace = True
             raise
         finally:
@@ -190,7 +190,7 @@ class MSSQLService(DatabaseService):
 
         try:
             return await self._call_procedure_once(procedure_name, parameters)
-        except pytds.OperationalError as e:
+        except (pytds.OperationalError, ConnectionError) as e:
             # _call_procedure_once already replaced the one bad connection with
             # a fresh one before re-raising (see its docstring), so the pool is
             # already healthy - just retry on it. Tearing down and rebuilding
@@ -199,6 +199,8 @@ class MSSQLService(DatabaseService):
             # is a hand-rolled asyncio.Queue, not a real pool -
             # race any concurrent call's `await self.pool.put(conn)` against
             # `close()`/`initialize()` reassigning self.pool out from under it.
+            # ConnectionError covers BrokenPipeError / ConnectionResetError from
+            # pytds when a pooled connection has been closed by the server.
             logger.exception(
                 f"Transient database connection error when calling procedure "
                 f"'{procedure_name}'; retrying once on the pool's replacement "

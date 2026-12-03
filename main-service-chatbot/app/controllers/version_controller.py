@@ -9,7 +9,7 @@ import asyncio
 import logging
 from datetime import date
 
-from app.config import Settings
+from app.config import Settings, collection_name_for
 from app.logic.versions import clean_label, split_document_name
 from app.services.db.database_service import DatabaseService
 from app.services.db.stored_procedures import ALL_ROWS, StoredProcedures
@@ -43,7 +43,7 @@ async def stamp_upload(
     return {"document_key": document_key, "version_no": version_no, "version_label": label}
 
 
-async def _push_version(settings: Settings, row: dict) -> None:
+async def _push_version(settings: Settings, row: dict, collection_name: str | None = None) -> None:
     """Writes one version's fields onto its chunks - the latest flag and, so chunks indexed before versioning
     carry them too, its number, label and document key - retrying a transient failure of the compute service."""
     for attempt in range(1, PUSH_ATTEMPTS + 1):
@@ -51,6 +51,7 @@ async def _push_version(settings: Settings, row: dict) -> None:
             await kb_service.set_document_version(
                 settings, row["vector_store_file_id"], is_latest=bool(row["is_latest"]), version_no=row.get("version_number"),
                 version_label=row.get("version_label"), document_key=row.get("document_key"),
+                collection_name=collection_name,
             )
             return
         except Exception:
@@ -60,7 +61,10 @@ async def _push_version(settings: Settings, row: dict) -> None:
             await asyncio.sleep(PUSH_RETRY_SECONDS)
 
 
-async def sync_document(db_service: DatabaseService, settings: Settings, document_key: str | None) -> int:
+async def sync_document(
+    db_service: DatabaseService, settings: Settings, document_key: str | None,
+    collection_name: str | None = None,
+) -> int:
     """Elects the latest version of a document and mirrors it onto the chunks of every ingested version.
     Returns how many versions were written. Raises if the vector store cannot be reached after a few tries."""
     if not document_key:
@@ -69,15 +73,18 @@ async def sync_document(db_service: DatabaseService, settings: Settings, documen
     versions = result[0] if result else []
     # The new latest first, so there is never a moment with no latest version (briefly two is harmless).
     for row in sorted(versions, key=lambda r: not r["is_latest"]):
-        await _push_version(settings, row)
+        await _push_version(settings, row, collection_name=collection_name)
     return len(versions)
 
 
-async def sync_quietly(db_service: DatabaseService, settings: Settings, document_key: str | None) -> None:
+async def sync_quietly(
+    db_service: DatabaseService, settings: Settings, document_key: str | None,
+    collection_name: str | None = None,
+) -> None:
     """sync_document for callers that must not fail (a delete that has already happened): logs instead of raising.
     POST /admin/versions/sync repairs whatever this leaves behind."""
     try:
-        await sync_document(db_service, settings, document_key)
+        await sync_document(db_service, settings, document_key, collection_name=collection_name)
     except Exception:
         logger.warning("Could not re-elect the latest version of '%s'.", document_key, exc_info=True)
 
@@ -87,12 +94,16 @@ async def sync_all(db_service: DatabaseService, settings: Settings) -> dict:
     upload first), then re-elects and mirrors the latest of each document. Safe to run any time."""
     rows = (await db_service.call_procedure(StoredProcedures.FILTER_FILES, [None, None, None, None, 1, ALL_ROWS]))[0]
     by_key: dict[str, list[dict]] = {}
+    # Track each document key's language so sync_document routes to the right collection.
+    # All versions of a document share the same language; last row wins (all should be the same).
+    key_language: dict[str, str] = {}
     for row in sorted(rows, key=lambda r: (r["created_on"], r["id"])):
         if row.get("document_key") is None:
             key, label = split_document_name(row["name"])
             row["document_key"], row["_label"] = key, label
             row["_new"] = True
         by_key.setdefault(row["document_key"], []).append(row)
+        key_language[row["document_key"]] = row.get("document_language") or "en"
 
     stamped = 0
     for key, group in by_key.items():
@@ -105,5 +116,6 @@ async def sync_all(db_service: DatabaseService, settings: Settings) -> dict:
             stamped += 1
     synced = 0
     for key in by_key:
-        synced += await sync_document(db_service, settings, key)
+        lang = key_language.get(key, "en")
+        synced += await sync_document(db_service, settings, key, collection_name=collection_name_for(lang, settings))
     return {"documents": len(by_key), "stamped": stamped, "versions_synced": synced}

@@ -20,17 +20,15 @@ from app.config import Settings
 from app.lifespan_manager import lifespan
 from app.services.vector.search_runtime import SearchRuntime
 
-AZURE = {
-    "AZURE_OPENAI_API_KEY": "key",
-    "AZURE_OPENAI_ENDPOINT": "https://example.openai.azure.com/",
-    "AZURE_OPENAI_DEPLOYMENT_NAME": "gpt-5-mini",
+LITELLM = {
+    "LITELLM_BASE_URL": "http://litellm:4000",
+    "LITELLM_API_KEY": "sk-proxy",
+    "LITELLM_MODEL_NAME": "gpt-5-mini",
 }
-GOOGLE = {"GOOGLE_API_KEY": "AIza-example", "GOOGLE_MODEL_NAME": "gemini-2.5-flash"}
-OLLAMA = {"MODEL_NAME": "phi4", "LLM_API_URL": "http://127.0.0.1:11434"}
-LLM_ENV_NAMES = tuple(AZURE) + tuple(OLLAMA) + tuple(GOOGLE) + (
+
+LLM_ENV_NAMES = tuple(LITELLM) + (
     "LLM_AUX_REASONING_EFFORT", "LLM_ANSWER_REASONING_EFFORT",
-    "LLM_TYPE", "LITELLM_BASE_URL", "LITELLM_API_KEY", "LITELLM_MODEL_NAME",
-    "LLM_HELPER_MODEL", "LLM_REWRITE_MODEL", "LLM_RERANK_MODEL",
+    "LLM_TYPE", "LLM_HELPER_MODEL", "LLM_REWRITE_MODEL", "LLM_RERANK_MODEL",
     "LLM_TRANSLATE_MODEL", "LLM_INTENT_MODEL", "LLM_DESCRIBE_MODEL",
 )
 
@@ -58,13 +56,8 @@ def _stub_everything_but_the_llm(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     for factory in ("create_database_service", "create_storage_service", "create_queue_service"):
         monkeypatch.setattr(lifespan_manager, factory, lambda *a, **k: _Stub())
-    # The schema step would connect to a real server (see test_schema_migrator.py).
     monkeypatch.setattr(lifespan_manager, "ensure_schema", lambda *a, **k: [])
-    # Search is unrelated to what this file tests; a real SearchRuntime with a dummy
-    # embedding client never touches the network unless something actually searches,
-    # which nothing here does - the vector store connects lazily, on first search.
     monkeypatch.setattr(lifespan_manager, "create_search_runtime", lambda settings: SearchRuntime(settings=settings, embedding=_Stub()))
-    # The catalog kicks off a background refresh that would reach the stubs.
     import app.services.kb.kb_catalog as kb_catalog
     monkeypatch.setattr(kb_catalog.KbCatalog, "refresh", lambda self: asyncio.sleep(0))
 
@@ -82,14 +75,13 @@ def _settings(**overrides) -> Settings:
 
 
 async def _start(monkeypatch, settings):
-    """Runs startup and hands back app.state, then shuts down cleanly."""
     monkeypatch.setattr(lifespan_manager, "get_settings", lambda: settings)
     app = _App()
     ctx = lifespan(app)
     await ctx.__aenter__()
     try:
         return app.state, ctx
-    except Exception:  # pragma: no cover - defensive
+    except Exception:  # pragma: no cover
         await ctx.__aexit__(None, None, None)
         raise
 
@@ -100,42 +92,20 @@ async def _stop(ctx):
 
 @pytest.mark.asyncio
 async def test_startup_puts_the_configured_client_on_app_state(monkeypatch):
-    from langchain_openai import AzureChatOpenAI
+    from langchain_openai import ChatOpenAI
 
-    state, ctx = await _start(monkeypatch, _settings(LLM_TYPE="azure", **AZURE))
+    state, ctx = await _start(monkeypatch, _settings(LLM_TYPE="litellm", **LITELLM))
     try:
-        assert isinstance(state.chat_model, AzureChatOpenAI)
+        assert isinstance(state.chat_model, ChatOpenAI)
         assert state.task_clients == {}, "no helper model configured, so no helper clients"
     finally:
         await _stop(ctx)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("overrides,expected", [
-    (dict(LLM_TYPE="azure", **AZURE), "minimal"),
-    (dict(LLM_TYPE="google", **GOOGLE), None),
-], ids=["azure-keeps-it", "google-drops-it"])
-async def test_reasoning_effort_is_set_only_for_a_backend_that_takes_it(monkeypatch, overrides, expected):
-    """The setting defaults to 'minimal', so a Gemini or Bedrock deployment inherits it.
-
-    Passing it on would fail every helper and answer call, so startup leaves it
-    unset for a backend whose API has no such argument.
-    """
-    state, ctx = await _start(monkeypatch, _settings(
-        **overrides, LLM_AUX_REASONING_EFFORT="minimal", LLM_ANSWER_REASONING_EFFORT="minimal",
-    ))
-    try:
-        assert state.helper_reasoning_effort == expected
-        assert state.answer_reasoning_effort == expected
-    finally:
-        await _stop(ctx)
-
-
-@pytest.mark.asyncio
 async def test_roles_sharing_a_model_share_one_client(monkeypatch):
-    """The dedup: two roles, one name, one client object - not two."""
     settings = _settings(
-        LLM_TYPE="azure", **AZURE,
+        LLM_TYPE="litellm", **LITELLM,
         LLM_REWRITE_MODEL="gpt-5-nano",
         LLM_RERANK_MODEL="gpt-5-nano",
         LLM_TRANSLATE_MODEL="gpt-5-micro",
@@ -151,57 +121,40 @@ async def test_roles_sharing_a_model_share_one_client(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_main_backend_that_cannot_be_built_stops_startup(monkeypatch):
-    """A chatbot with no model is a stopped service, not a degraded one."""
-    settings = _settings(LLM_TYPE="azure", **{**AZURE, "AZURE_OPENAI_API_KEY": None})
+    settings = _settings(LLM_TYPE="litellm", **{**LITELLM, "LITELLM_API_KEY": None})
     monkeypatch.setattr(lifespan_manager, "get_settings", lambda: settings)
-    with pytest.raises(ValueError, match="AZURE_OPENAI_API_KEY"):
+    with pytest.raises(ValueError, match="LITELLM_API_KEY"):
         await lifespan(_App()).__aenter__()
 
 
 @pytest.mark.asyncio
 async def test_a_helper_model_that_cannot_be_built_does_not(monkeypatch):
-    """It is a typo in an optional optimisation; that step uses the main model.
-
-    The role is simply absent from task_clients, which is how ChatLLM
-    decides to fall back (see uses_helper).
-    """
     def _explode(settings, model=None, http_client=None):
         if model == "does-not-exist":
-            raise RuntimeError("no such deployment")
+            raise RuntimeError("no such model")
         return real(settings, model=model, http_client=http_client)
 
     real = lifespan_manager.create_chat_model
     monkeypatch.setattr(lifespan_manager, "create_chat_model", _explode)
 
-    settings = _settings(LLM_TYPE="azure", **AZURE, LLM_REWRITE_MODEL="does-not-exist")
+    settings = _settings(LLM_TYPE="litellm", **LITELLM, LLM_REWRITE_MODEL="does-not-exist")
     state, ctx = await _start(monkeypatch, settings)
     try:
-        assert state.chat_model is not None, "the answer model still built"
-        assert "rewrite" not in state.task_clients, "the bad role fell back to the main model"
+        assert state.chat_model is not None
+        assert "rewrite" not in state.task_clients
     finally:
         await _stop(ctx)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "overrides,warmed",
-    [
-        (dict(LLM_TYPE="azure", **AZURE), True),
-        (dict(LLM_TYPE="ollama", **OLLAMA), False),
-    ],
-    ids=["azure-warms", "ollama-does-not"],
-)
-async def test_the_warmer_starts_only_for_a_remote_endpoint(monkeypatch, overrides, warmed):
-    """Ollama takes no shared HTTP client, so there is nothing to keep warm."""
+async def test_the_warmer_starts_for_litellm_remote_endpoint(monkeypatch):
     started = []
     monkeypatch.setattr(
         lifespan_manager, "_keep_llm_connections_warm",
         lambda client, url, connections, **kwargs: started.append(url) or asyncio.sleep(0),
     )
-    state, ctx = await _start(monkeypatch, _settings(**overrides))
+    state, ctx = await _start(monkeypatch, _settings(LLM_TYPE="litellm", **LITELLM))
     try:
-        assert bool(started) is warmed
-        if warmed:
-            assert started == [AZURE["AZURE_OPENAI_ENDPOINT"]]
+        assert started == [LITELLM["LITELLM_BASE_URL"]]
     finally:
         await _stop(ctx)

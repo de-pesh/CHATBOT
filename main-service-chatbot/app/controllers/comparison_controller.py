@@ -12,7 +12,7 @@ import asyncio
 import logging
 from uuid import uuid4
 
-from app.config import Settings
+from app.config import Settings, collection_name_for
 from app.logic.prompts.compare import comparison_prompt
 from app.services.db.database_service import DatabaseService
 from app.services.db.stored_procedures import StoredProcedures
@@ -63,7 +63,11 @@ async def generate_comparison(
 
     # 2. Skip if comparison chunks already exist and force is not set
     store = await search_runtime.store()
-    collection = settings.MONGODB_COLLECTION_NAME
+    # Route to the correct collection based on the document's language.
+    # LIST_DOCUMENT_VERSIONS rows carry document_language when migration 18 has run;
+    # fall back to 'en' (English collection) for older rows that pre-date the column.
+    lang = str((indexed[0].get("document_language") or "en")).lower()
+    collection = collection_name_for(lang, settings)
     from app.services.vector.mongo_service import MongoEmbeddingStore
     if isinstance(store, MongoEmbeddingStore):
         already_exists = await store.comparison_chunks_exist(synthetic_id, collection)

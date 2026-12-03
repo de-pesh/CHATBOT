@@ -4,7 +4,7 @@ Each piece of infrastructure is selected by a *_TYPE setting with its
 credentials beside it, so a backend swap is configuration rather than an edit
 to the startup path:
 
-    STORAGE_TYPE    local | azure            -> services/storage/storage_factory.py
+    STORAGE_TYPE    local | azure              -> services/storage/storage_factory.py
     VECTOR_STORE    mongo | qdrant           -> services/vector/vector_store_factory.py
     EMBEDDING_TYPE  local | litellm | azure | remote -> services/embedding/embedding_factory.py
     VISION_LLM_TYPE litellm | azure | foundry | ollama | openai | none
@@ -26,7 +26,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     # --- File storage ---
     # 'local' is the OpenShift target: a mounted PVC shared with main-service.
-    STORAGE_TYPE: Literal["local", "azure", "quay"] = "azure"
+    STORAGE_TYPE: Literal["local", "azure"] = "azure"
 
     # Used if STORAGE_TYPE is 'local'.
     LOCAL_STORAGE_PATH: str | None = None
@@ -48,13 +48,6 @@ class Settings(BaseSettings):
     BLOB_CONNECTION_STRING: SecretStr | None = None
     BLOB_CONTAINER_NAME: str | None = None
 
-    # Used if STORAGE_TYPE is 'quay'.
-    QUAY_REGISTRY: str | None = None
-    QUAY_REPOSITORY: str | None = None
-    QUAY_USERNAME: SecretStr | None = None
-    QUAY_PASSWORD: SecretStr | None = None
-    QUAY_INSECURE: bool = False
-
     # --- Vector store ---
     VECTOR_STORE: Literal["mongo", "qdrant"] = "mongo"
     MONGO_CONNECTION_STRING: SecretStr | None = None
@@ -62,6 +55,9 @@ class Settings(BaseSettings):
     # Fallback collection. Every RPC carries its own collection_name; this is
     # only the default a store is constructed with.
     VECTOR_COLLECTION_NAME: str = "chatbot_policies"
+    # Language-specific active collections — must match main-service Settings.
+    VECTOR_COLLECTION_NAME_AR: str = "chatbot_policies_ar"
+    VECTOR_COLLECTION_NAME_MIXED: str = "chatbot_policies_mixed"
 
     # False (default): Atlas $vectorSearch runs ANN (approximate, HNSW-graph
     # search) - scales better on large collections but can occasionally miss a

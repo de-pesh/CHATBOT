@@ -63,20 +63,39 @@ def run(cmd: list, cwd: Path) -> None:
         sys.exit(f"Failed: {' '.join(map(str, cmd))}")
 
 
+def venv_dir(service: Path) -> Path:
+    """Venv root for a service.
+
+    On Windows, AppLocker/WDAC blocks DLL execution from Documents/. Put venvs
+    in AppData\\Local instead, which is always in the allowlist. Override with
+    CHATBOT_VENV_DIR env var if needed.
+    """
+    override = os.environ.get("CHATBOT_VENV_DIR")
+    if override:
+        return Path(override) / service.name
+    if os.name == "nt":
+        local_app_data = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return local_app_data / "chatbot-venvs" / service.name
+    return service / ".venv"
+
+
 def venv_python(service: Path) -> str:
-    """The interpreter of the service's own `.venv`. Running it directly means
+    """The interpreter of the service's venv. Running it directly means
     stopping a service stops the actual process, and nothing has to be activated."""
-    exe = service / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    root = venv_dir(service)
+    exe = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not exe.exists():
-        sys.exit(f"{service.name} has no .venv yet. Run `python local.py install` first.")
+        sys.exit(f"{service.name} has no venv yet. Run `python local.py install` first.\n  (expected: {exe})")
     return str(exe)
 
 
 def ensure_venv(service: Path) -> str:
-    """Creates `<service>/.venv` if it is missing, and returns its interpreter."""
-    marker = service / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    """Creates the service venv if it is missing, and returns its interpreter."""
+    root = venv_dir(service)
+    marker = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not marker.exists():
-        run([sys.executable, "-m", "venv", ".venv"], service)
+        root.mkdir(parents=True, exist_ok=True)
+        run([sys.executable, "-m", "venv", str(root)], service)
     return str(marker)
 
 

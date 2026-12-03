@@ -81,97 +81,169 @@ async def generate_suggested_questions(
     query: str,
     response: str,
     sources: list[dict] | None = None,
-    timeout: float = 5.0,
+    passages: dict[int, str] | None = None,
+    search_fn=None,
+    collections: list[str] | None = None,
+    timeout: float = 8.0,
 ) -> list[str]:
-    """Asks the LLM for 3 natural follow-up questions based on the question just answered.
+    """Returns up to 3 follow-up questions that the KB can actually answer.
 
-    `sources` is the list of KB documents that were actually retrieved ({file_name, page, ...}).
-    When provided, questions are grounded in those document names rather than inferred from the
-    response text, which prevents the suggestions from drifting into conversation-introspection
-    when the retrieved content happens to look like a dialogue.
+    Strategy:
+    1. Generate 6 candidate questions grounded in the retrieved passage text.
+    2. Verify each candidate with a real vector search against the KB.
+    3. Keep only candidates that retrieve at least one result, up to 3.
+
+    `search_fn` must be an async callable (query, collection, limit) -> list[dict].
+    `collections` is result.collections — the same collections the main answer used.
+    Both must be provided for verification; if either is missing, candidates are
+    returned unverified (better than nothing, but not guaranteed).
 
     Returns [] on any failure or timeout so the chat turn is never held up.
     """
     import asyncio
     import logging
+    import re
     logger = logging.getLogger(__name__)
 
     if not query or not response:
         return []
 
-    # Greetings and very short inputs won't produce useful domain-specific suggestions.
     _GREETINGS = {"hi", "hello", "hey", "hiya", "howdy", "greetings", "sup", "yo"}
     if query.strip().lower().rstrip("!.,?") in _GREETINGS or len(query.strip()) < 5:
         return []
 
-    # If no KB documents were retrieved (no-evidence turn, intent diversion, etc.) there is
-    # nothing KB-grounded to ask follow-ups about.
     if sources is not None and len(sources) == 0:
         return []
 
-    # Truncate to avoid sending huge context for a cheap helper call.
     q = query[:500]
-    r = response[:1500]
+    r = response[:1000]
 
-    # Build a concise list of the document names that were actually retrieved.
-    source_names: list[str] = []
+    # Detect the query script so the LLM generates suggestions in the same language.
+    _arabic_letters = sum(1 for c in query if "؀" <= c <= "ۿ")
+    _query_language_instruction = (
+        "Generate all questions in Arabic (the same language as the user's query). "
+        "Do NOT generate questions in English."
+        if _arabic_letters / max(len([c for c in query if c.isalpha()]), 1) >= 0.5
+        else "Generate all questions in English."
+    )
+
+    # --- Build passage snippets from the dominant document only ---
+    from collections import Counter
+    dominant_file: str | None = None
     if sources:
-        seen: set[str] = set()
+        file_counts: Counter = Counter()
         for s in sources:
             name = (s.get("file_name") or "").strip()
-            if name and name not in seen:
-                seen.add(name)
-                source_names.append(name)
+            if name:
+                file_counts[name] += 1
+        if file_counts:
+            dominant_file = file_counts.most_common(1)[0][0]
 
-    if source_names:
-        source_block = (
-            f"The answer was drawn from the following knowledge-base document(s): "
-            + ", ".join(f'"{n}"' for n in source_names[:5])
-            + ".\n\n"
+    source_by_n: dict[int, str] = {}
+    if sources:
+        for s in sources:
+            n = s.get("n")
+            name = (s.get("file_name") or "").strip()
+            if n is not None and name:
+                source_by_n[int(n)] = name
+
+    passage_snippets: list[str] = []
+    if passages:
+        for idx, text in passages.items():
+            if dominant_file and source_by_n.get(int(idx), dominant_file) != dominant_file:
+                continue
+            snippet = " ".join(str(text).split())[:400]
+            if snippet:
+                passage_snippets.append(snippet)
+            if len(passage_snippets) >= 5:
+                break
+
+    # --- Build the generation prompt ---
+    if passage_snippets:
+        doc_label = f'"{dominant_file}"' if dominant_file else "the retrieved document"
+        evidence_block = (
+            f"The following are exact excerpts from {doc_label} that were used to answer the question:\n\n"
+            + "\n\n".join(f"Excerpt {i+1}: {s}" for i, s in enumerate(passage_snippets))
+            + "\n\n"
         )
         topic_rule = (
-            "Questions must be about the topics covered by those documents. "
-            "Do NOT ask about this conversation, what was said earlier, or how the assistant works."
+            f"Every question MUST be answerable from {doc_label}. "
+            "Generate questions whose answers are explicitly stated in the excerpts above. "
+            "Do NOT ask about other documents, this conversation, or how the assistant works."
         )
+        num_candidates = 6
+    elif dominant_file:
+        evidence_block = f'The answer was drawn from the document "{dominant_file}".\n\n'
+        topic_rule = (
+            f'Questions must be answerable from "{dominant_file}" only. '
+            "Do NOT ask about other documents, this conversation, or how the assistant works."
+        )
+        num_candidates = 4
     else:
-        source_block = ""
-        topic_rule = (
-            "Questions must be about the knowledge-base content (document topics, policies, procedures, etc.). "
-            "Do NOT ask about this conversation, what was said earlier, or how the assistant works."
-        )
+        return []
 
     messages = [
         {
             "role": "user",
             "content": (
-                f"The assistant is a knowledge-base chatbot that answers questions from a fixed, "
-                f"pre-loaded document corpus. Users cannot upload documents; they only query the KB.\n\n"
-                f"{source_block}"
-                f"A user asked the following question and received the answer below.\n\n"
-                f"Question: {q}\n\n"
-                f"Answer: {r}\n\n"
-                f"Generate exactly 3 concise, specific follow-up questions the user might naturally "
-                f"want to ask next, based on the content of this answer. "
+                f"You are helping suggest follow-up questions for a knowledge-base chatbot.\n\n"
+                f"{evidence_block}"
+                f"The user asked: {q}\n\n"
+                f"The assistant answered: {r}\n\n"
+                f"Generate exactly {num_candidates} concise follow-up questions the user might ask next. "
                 f"{topic_rule} "
-                f"Output only a JSON array of 3 strings, no explanation:\n"
-                f'["question 1", "question 2", "question 3"]'
+                f"{_query_language_instruction} "
+                f"Output only a JSON array of {num_candidates} strings, no explanation:\n"
+                f'["question 1", "question 2", ...]'
             ),
         }
     ]
+
     try:
         raw = await asyncio.wait_for(
             chat_llm.invoke_helper(messages, "suggestions"),
             timeout=timeout,
         )
-        # Parse the JSON array out of the response.
-        import re
         match = re.search(r'\[.*?\]', raw, re.DOTALL)
         if not match:
             return []
         parsed = json.loads(match.group())
         if not isinstance(parsed, list):
             return []
-        return [str(q).strip() for q in parsed if str(q).strip()][:3]
+        candidates = [str(c).strip() for c in parsed if str(c).strip()]
     except Exception as exc:
         logger.debug("Could not generate suggested questions: %s", exc)
         return []
+
+    if not candidates:
+        return []
+
+    # --- Verify each candidate with a real search ---
+    if not search_fn or not collections:
+        # No search available — return unverified (degraded mode).
+        logger.debug("Suggestion verification skipped: search_fn or collections not provided.")
+        return candidates[:3]
+
+    async def has_results(candidate: str) -> bool:
+        # Require at least 2 hits across all searched collections so loosely-related
+        # candidates (which pass the 1-hit bar but fail rerank + answer) are filtered out.
+        try:
+            total_hits = 0
+            for col in collections:
+                hits = await asyncio.wait_for(
+                    search_fn(candidate, col, 3),
+                    timeout=2.0,
+                )
+                total_hits += len(hits) if hits else 0
+            return total_hits >= 2
+        except Exception:
+            return False
+
+    verify_tasks = [has_results(c) for c in candidates]
+    results = await asyncio.gather(*verify_tasks)
+
+    verified = [c for c, ok in zip(candidates, results) if ok]
+    logger.debug(
+        "Suggestion verification: %d/%d candidates passed", len(verified), len(candidates)
+    )
+    return verified[:3]

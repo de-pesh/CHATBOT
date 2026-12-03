@@ -16,7 +16,6 @@ from app.controllers.chat_controller import (
     process_chat,
     process_chat_stream,
 )
-from app.controllers.chat_grounding import check_grounding
 from app.dependencies import (
     CurrentUserDep,
     get_db_service,
@@ -93,33 +92,6 @@ def _page_size():
         _settings.CHAT_PAGE_SIZE_DEFAULT, ge=1, le=_settings.CHAT_PAGE_SIZE_MAX, description="Number of records per page.",
     )
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @router.post(
     path="",
     status_code=status.HTTP_200_OK,
@@ -170,10 +142,12 @@ async def chat(
         linkify_ms, answer = await timed(linkify_citations(result.response, result.sources, storage, db_service, settings))
         save_ms, _ = await timed(sessions.record_success(history_id, conversation_id, answer, user_id, collections))
         # Fire-and-forget, same as the streaming endpoint: never something the caller waits on.
-        save_in_background(check_grounding(db_service, settings, chat_llm, history_id, result.response, result.passages))
         save_in_background(save_trace(db_service, settings, history_id, result, ms_since(request_start)))
 
-        suggested = await generate_suggested_questions(chat_llm, prompt, result.response, result.sources)
+        suggested = await generate_suggested_questions(
+            chat_llm, prompt, result.response, result.sources, result.passages,
+            search_fn=search.search, collections=result.collections,
+        )
         return {
             "response": answer,
             "conversation_id": conversation_id,
@@ -273,15 +247,13 @@ async def chat_stream(
             # The browser should not wait for the history write. It is its own task so it
             # still finishes if the client hangs up the moment it has the answer.
             save_in_background(save_answer(sessions, history_id, conversation_id, answer, user_id, collections))
-            # result.response (not `answer`): the grounding check needs the bare [n] markers to
-            # map a claim back to its passage - linkify_citations has already replaced them with
-            # HTML links in `answer` by this point.
-            save_in_background(check_grounding(db_service, settings, chat_llm, history_id, result.response, result.passages))
-
             save_in_background(save_trace(db_service, settings, history_id, result, ms_since(request_start)))
 
             timings = turn_timings(result.timings, request_start, prep_ms, linkify_ms)
-            suggested = await generate_suggested_questions(chat_llm, prompt, result.response, result.sources)
+            suggested = await generate_suggested_questions(
+                chat_llm, prompt, result.response, result.sources, result.passages,
+                search_fn=search.search, collections=result.collections,
+            )
             vs = VersionScope(Mode(result.version_mode), result.version_token) if result.version_mode else None
             yield sse_frame("done", done_payload(answer, conversation_id, history_id, result.collections, timings, suggested, version_scope=vs))
 

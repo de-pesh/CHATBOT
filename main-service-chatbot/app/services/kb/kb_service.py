@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 async def set_document_version(
     settings: Settings, file_id: str, *, is_latest: bool, version_no: int | None = None,
     version_label: str | None = None, document_key: str | None = None,
+    collection_name: str | None = None,
 ) -> str:
     """Writes one document's version onto its chunks: whether it is the latest, and its number, label and document
     key. Returns the message."""
@@ -24,7 +25,8 @@ async def set_document_version(
             response = await client.post(
                 f"{settings.INDEXING_SERVICE_URL}/set-latest",
                 json={
-                    "collection_name": settings.MONGODB_COLLECTION_NAME, "file_id": file_id, "is_latest": is_latest,
+                    "collection_name": collection_name or settings.MONGODB_COLLECTION_NAME,
+                    "file_id": file_id, "is_latest": is_latest,
                     "version_no": version_no, "version_label": version_label, "document_key": document_key,
                 },
             )
@@ -38,13 +40,17 @@ async def set_document_version(
     return body["message"]
 
 
-async def delete_document(settings: Settings, file_id: str) -> str:
-    """Removes one document's chunks from the vector store. Returns the message."""
+async def delete_document(settings: Settings, file_id: str, collection_name: str | None = None) -> str:
+    """Removes one document's chunks from the vector store. Returns the message.
+
+    `collection_name` overrides the default English collection; pass it when the file's
+    document_language is 'ar' or 'mixed' so the right collection is targeted.
+    """
     try:
         async with httpx.AsyncClient(timeout=settings.RPC_TIMEOUT_SECONDS) as client:
             response = await client.post(
                 f"{settings.INDEXING_SERVICE_URL}/delete",
-                json={"collection_name": settings.MONGODB_COLLECTION_NAME, "file_id": file_id},
+                json={"collection_name": collection_name or settings.MONGODB_COLLECTION_NAME, "file_id": file_id},
             )
             response.raise_for_status()
             body = response.json()

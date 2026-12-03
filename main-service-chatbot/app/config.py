@@ -166,7 +166,7 @@ class Settings(BaseSettings):
     # --- File Storage ---
     # 'local' is the OpenShift target: a mounted PVC shared with the compute
     # service. 'azure' is what local development still uses.
-    STORAGE_TYPE: Literal["azure", "nextcloud", "local", "quay"] = Field("azure", description="File storage service to use")
+    STORAGE_TYPE: Literal["azure", "local"] = Field("azure", description="File storage service to use")
 
     # Local / persistent-volume storage (used if STORAGE_TYPE is 'local')
     LOCAL_STORAGE_PATH: str | None = Field(
@@ -195,18 +195,6 @@ class Settings(BaseSettings):
         30, description="Expiry time for generated SAS tokens (in minutes)"
     )
 
-    # Nextcloud Settings (used if STORAGE_TYPE is 'nextcloud')
-    NEXTCLOUD_URL: str | None = Field(None, description="Nextcloud instance URL")
-    NEXTCLOUD_USERNAME: SecretStr | None = Field(None, description="Nextcloud username")
-    NEXTCLOUD_PASSWORD: SecretStr | None = Field(None, description="Nextcloud password")
-
-    # Quay OCI registry settings (used if STORAGE_TYPE is 'quay')
-    QUAY_REGISTRY: str | None = Field(None, description="Quay registry hostname, e.g. quay-quay-registry.apps.example.local")
-    QUAY_REPOSITORY: str | None = Field(None, description="Repository path inside the registry, e.g. dda-desc/chatbot-files")
-    QUAY_USERNAME: SecretStr | None = Field(None, description="Quay robot account username")
-    QUAY_PASSWORD: SecretStr | None = Field(None, description="Quay robot account token/password")
-    QUAY_INSECURE: bool = Field(False, description="Skip TLS verification (self-signed registry certs)")
-
     # --- File Upload Settings ---
     ALLOWED_UPLOAD_EXTENSIONS: str = Field(
         ".pdf,.docx,.doc,.txt,.xlsx,.png,.jpeg,.jpg,.webp,.pptx,.ppt,.html,.htm,.eml,.msg",
@@ -229,58 +217,15 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(30, description="Access token expiration time in minutes.")
 
     # --- Chat: LLM backend ---
-    # LLM_TYPE picks the backend; see services/llm/chat_llm_factory.py. Each vendor
-    # is one module next to it - azure_llm.py, litellm_llm.py, ollama_llm.py,
-    # aws_llm.py, google_llm.py - exposing build/endpoint/model_name/
-    # required_settings, so adding another vendor is a new file, a value here and
-    # its credentials, nothing else.
-    # The backend is named, never inferred from whichever block of env vars is
-    # populated (a half-filled LiteLLM block would build an Azure client while
-    # the startup log named the LiteLLM model): an unset LLM_TYPE gets the default
-    # below, and if that backend is not configured the error names the setting
-    # it wants.
-    LLM_TYPE: Literal["litellm", "azure", "ollama", "aws", "google"] = Field(
-        "azure",
-        description="Chat model backend. One module per value in app/services/ "
-                    "behind chat_llm_factory.py.",
+    LLM_TYPE: Literal["litellm"] = Field(
+        "litellm",
+        description="Chat model backend. Only litellm is supported.",
     )
-    # Used when LLM_TYPE=ollama.
-    LLM_API_URL: str | None = Field(None, description="Ollama-style chat completion endpoint URL")
-    MODEL_NAME: str | None = Field(None, description="Ollama-style chat model name")
-    TEMPERATURE: float = Field(0.1, description="Sampling temperature for chat completions")
+    TEMPERATURE: float = Field(0.0, description="Sampling temperature for chat completions")
 
-    # Used when LLM_TYPE=azure. AZURE_OPENAI_API_VERSION has a default, so it is
-    # never one of the settings a missing-credentials error can name.
-    AZURE_OPENAI_API_KEY: SecretStr | None = Field(None, description="Azure OpenAI API key")
-    AZURE_OPENAI_ENDPOINT: str | None = Field(None, description="Azure OpenAI endpoint")
-    AZURE_OPENAI_API_VERSION: str = Field("2024-05-01-preview", description="Azure OpenAI API version")
-    AZURE_OPENAI_DEPLOYMENT_NAME: str | None = Field(None, description="Azure OpenAI deployment name")
-
-    # Used when LLM_TYPE=litellm: an OpenAI-compatible proxy in front of whatever
-    # model it is configured to route to, so which vendor is behind it is the
-    # proxy's business rather than this service's.
     LITELLM_BASE_URL: str | None = Field(None, description="LiteLLM proxy base URL, e.g. http://litellm:4000")
     LITELLM_API_KEY: SecretStr | None = Field(None, description="LiteLLM proxy virtual API key")
     LITELLM_MODEL_NAME: str | None = Field(None, description="Model name/alias as configured on the LiteLLM proxy")
-
-    # Used when LLM_TYPE=aws (Bedrock, through the Converse API). The access key
-    # pair is optional and must be given together: leave both unset to use the
-    # default AWS credential chain, i.e. an IAM role, which is what a cluster
-    # deployment wants. Names match boto3's own, so the same values work if they
-    # are exported in the environment instead.
-    AWS_REGION: str | None = Field(None, description="AWS region of the Bedrock endpoint, e.g. us-east-1")
-    AWS_BEDROCK_MODEL_ID: str | None = Field(
-        None, description="Bedrock model or inference-profile ID, e.g. anthropic.claude-3-5-sonnet-20241022-v2:0"
-    )
-    AWS_ACCESS_KEY_ID: SecretStr | None = Field(None, description="AWS access key ID; unset = default credential chain")
-    AWS_SECRET_ACCESS_KEY: SecretStr | None = Field(None, description="AWS secret access key")
-    AWS_SESSION_TOKEN: SecretStr | None = Field(None, description="AWS session token, for temporary credentials")
-
-    # Used when LLM_TYPE=google: the Gemini API with a plain API key. Vertex AI
-    # (service-account authentication) is a different credential model and would
-    # be its own vendor module.
-    GOOGLE_API_KEY: SecretStr | None = Field(None, description="Google AI Studio / Gemini API key")
-    GOOGLE_MODEL_NAME: str | None = Field(None, description="Gemini model name, e.g. gemini-2.5-flash")
 
     # --- Chat: which model does what ---
     # A chat turn is several sequential LLM calls: query rewrite, rerank, the
@@ -288,13 +233,6 @@ class Settings(BaseSettings):
     # the strongest model; the other three are short structured jobs that a lighter,
     # faster one does as well, and they run before and after the answer, so their
     # speed is directly the user's wait.
-    #
-    # Swapping a model is a change to these settings and nothing else. Names are
-    # whatever the configured backend calls a model: a LiteLLM alias, an Azure
-    # deployment name, an Ollama model, a Bedrock model ID or a Gemini model. The
-    # answer always uses the main model (LITELLM_MODEL_NAME /
-    # AZURE_OPENAI_DEPLOYMENT_NAME / MODEL_NAME / AWS_BEDROCK_MODEL_ID /
-    # GOOGLE_MODEL_NAME).
     LLM_HELPER_MODEL: str | None = Field(
         None,
         description="Model for the rewrite, rerank and translate calls. Unset = the main model.",
@@ -420,7 +358,7 @@ class Settings(BaseSettings):
     # language heuristics around them. The callers take every value from here,
     # so these defaults are the only place they live.
     RERANK_TOP_K: int = Field(
-        8,
+        10,
         description="Passages kept after reranking - how much context the final answer prompt is "
                     "actually built from. Retrieval casts wider than this on purpose (see "
                     "REWRITE_MAX_QUERIES); the rerank call is what narrows it back down.",
@@ -458,7 +396,7 @@ class Settings(BaseSettings):
                     "Guards against one version dominating both the shortlist and the reranked result.",
     )
     RERANK_PASSAGE_CHARS: int = Field(
-        600,
+        1000,
         description="How much of each candidate passage's text is shown to the rerank call. The rerank "
                     "prompt only needs enough to judge relevance, not the whole passage - the full text "
                     "still reaches the answering model afterwards.",
@@ -599,6 +537,21 @@ class Settings(BaseSettings):
                     "like 'point 3' or 'the second requirement' can be resolved from the full previous "
                     "answer without inflating the prompt for every older turn.",
     )
+    LIST_EXPANSION_ENABLED: bool = Field(
+        True,
+        description="When a query asks for a list of items (stages, steps, phases, types, etc.), inject "
+                    "ordinal sub-queries ('first …', 'second …', …) alongside the normal search queries. "
+                    "Each ordinal biases vector search toward the corresponding section of the source "
+                    "document, so chunks from stage 3 or phase 4 — which may never mention 'stages' "
+                    "generically — are still retrieved rather than dropped before reranking.",
+    )
+    LIST_EXPANSION_MAX_EXTRAS: int = Field(
+        4,
+        description="How many ordinal sub-queries to inject for a detected list query (see "
+                    "LIST_EXPANSION_ENABLED). '4' covers first–fourth, which handles the vast majority "
+                    "of enumerated lists in regulatory documents. Raise to 6 if documents regularly "
+                    "list five or six items.",
+    )
     INTENT_HISTORY_TURNS: int = Field(
         4,
         description="How many recent chat messages the intent-routing step (chitchat/kb_overview/"
@@ -724,8 +677,24 @@ class Settings(BaseSettings):
     VECTOR_STORE: Literal["mongo"] = Field("mongo", description="Vector database backend")
     MONGO_CONNECTION_STRING: SecretStr | None = Field(None, description="MongoDB connection string")
     MONGO_DATABASE_NAME: str | None = Field(None, description="MongoDB database name")
-    MONGODB_COLLECTION_NAME: str = Field("chatbot_policies", description="Collection holding the active indexed chunks")
-    MONGODB_DISABLED_COLLECTION_NAME: str = Field("chatbot_policies_disabled", description="Collection holding chunks for DISABLE/INACTIVE files — excluded from search")
+    MONGODB_COLLECTION_NAME: str = Field("chatbot_policies", description="Collection holding active English chunks (document_language='en')")
+    MONGODB_COLLECTION_NAME_AR: str = Field("chatbot_policies_ar", description="Collection holding active Arabic chunks (document_language='ar')")
+    MONGODB_COLLECTION_NAME_MIXED: str = Field("chatbot_policies_mixed", description="Collection holding active mixed-language chunks (document_language='mixed')")
+    MONGODB_DISABLED_COLLECTION_NAME: str = Field("chatbot_policies_disabled", description="Collection holding disabled/inactive English chunks")
+    MONGODB_DISABLED_COLLECTION_NAME_AR: str = Field("chatbot_policies_ar_disabled", description="Collection holding disabled/inactive Arabic chunks")
+    MONGODB_DISABLED_COLLECTION_NAME_MIXED: str = Field("chatbot_policies_mixed_disabled", description="Collection holding disabled/inactive mixed-language chunks")
+    ARABIC_SEARCH_MIN_HITS: int = Field(
+        2,
+        description="For Arabic questions: minimum hits required from chatbot_policies_ar before the "
+                    "Arabic collection is considered sufficient. Below this the system also searches "
+                    "English and mixed collections and translates the answer using framework-quality Arabic.",
+    )
+    MONGODB_TERMINOLOGY_COLLECTION_NAME: str = Field(
+        "chatbot_terminology_ar",
+        description="MongoDB collection storing Arabic framework terminology dictionaries extracted from "
+                    "Arabic-language documents. Used to inject accurate domain terminology when translating "
+                    "English answers for Arabic questions.",
+    )
     MONGO_SERVER_SELECTION_TIMEOUT_MS: int = Field(
         5000, description="How long the Mongo driver waits for a server to respond before giving up on a connection attempt."
     )
@@ -765,7 +734,7 @@ class Settings(BaseSettings):
     HYBRID_RRF_K: int = Field(
         10, description="Reciprocal Rank Fusion's rank-damping constant: a chunk scores weight/(k + rank) in each list it appears in."
     )
-    SEARCH_RESULT_LIMIT: int = Field(10, description="How many hits a Search asks the vector store for.")
+    SEARCH_RESULT_LIMIT: int = Field(15, description="How many hits a Search asks the vector store for.")
     SEARCH_WARMUP_SECONDS: int = Field(
         45,
         description="After this many seconds with no Search, one is run in the background to keep the "
@@ -927,6 +896,24 @@ class Settings(BaseSettings):
         extra="ignore",  # Ignores any extra environment variables not defined in the model.
         case_sensitive=False, # Treats environment variable names as case-insensitive.
     )
+
+
+def collection_name_for(language: str, settings: "Settings") -> str:
+    """The active MongoDB collection for documents of the given language."""
+    if language == "ar":
+        return settings.MONGODB_COLLECTION_NAME_AR
+    if language == "mixed":
+        return settings.MONGODB_COLLECTION_NAME_MIXED
+    return settings.MONGODB_COLLECTION_NAME
+
+
+def disabled_collection_name_for(language: str, settings: "Settings") -> str:
+    """The disabled/inactive MongoDB collection for documents of the given language."""
+    if language == "ar":
+        return settings.MONGODB_DISABLED_COLLECTION_NAME_AR
+    if language == "mixed":
+        return settings.MONGODB_DISABLED_COLLECTION_NAME_MIXED
+    return settings.MONGODB_DISABLED_COLLECTION_NAME
 
 
 @lru_cache

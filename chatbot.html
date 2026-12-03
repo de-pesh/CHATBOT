@@ -340,6 +340,117 @@ body{
 ::-webkit-scrollbar{width:6px;}
 ::-webkit-scrollbar-track{background:transparent;}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
+
+/* ── admin panel ── */
+#admin-panel{
+  flex:1;min-height:0;overflow-y:auto;display:none;
+  padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));
+}
+#admin-panel.active{display:block;}
+
+.admin-section{margin-bottom:28px;}
+.admin-section-title{
+  font-size:.95rem;font-weight:600;color:var(--fg);
+  margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.admin-section-title .section-actions{display:flex;gap:6px;align-items:center;}
+
+.upload-zone{
+  border:2px dashed var(--border);border-radius:10px;
+  padding:24px;text-align:center;cursor:pointer;
+  transition:border-color .15s,background .15s;color:var(--muted);
+  font-size:.88rem;line-height:1.5;
+}
+.upload-zone:hover,.upload-zone.drag-over{
+  border-color:var(--accent);background:var(--accent-lt);color:var(--accent);
+}
+.upload-zone svg{margin-bottom:8px;display:block;margin-left:auto;margin-right:auto;}
+#upload-file-input{display:none;}
+
+.upload-progress{
+  display:none;margin-top:10px;background:var(--surface2);
+  border-radius:6px;overflow:hidden;height:6px;
+}
+.upload-progress-bar{height:100%;background:var(--accent);width:0%;transition:width .2s;}
+.upload-progress.active{display:block;}
+
+.files-toolbar{
+  display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;
+}
+.files-toolbar input[type="text"]{
+  flex:1;min-width:140px;padding:6px 10px;
+  border:1px solid var(--border);border-radius:6px;
+  font-family:var(--f);font-size:.85rem;background:var(--surface);color:var(--fg);
+}
+.files-toolbar input:focus{outline:2px solid var(--accent);border-color:transparent;}
+.files-toolbar select{
+  padding:6px 10px;border:1px solid var(--border);border-radius:6px;
+  font-family:var(--f);font-size:.85rem;background:var(--surface);color:var(--fg);
+}
+.files-toolbar select:focus{outline:2px solid var(--accent);border-color:transparent;}
+
+.files-table-wrap{overflow-x:auto;}
+table.files-table{width:100%;border-collapse:collapse;font-size:.82rem;}
+table.files-table th{
+  text-align:left;padding:7px 10px;
+  background:var(--surface2);color:var(--muted);font-weight:500;
+  border-bottom:1px solid var(--border);white-space:nowrap;
+}
+table.files-table td{padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
+table.files-table tr:hover td{background:var(--accent-lt);}
+table.files-table .filename{
+  max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;
+}
+
+.status-badge{
+  display:inline-block;padding:2px 8px;border-radius:10px;
+  font-size:.74rem;font-weight:500;white-space:nowrap;
+}
+.status-badge.active   {background:#dcfce7;color:#166534;}
+.status-badge.indexed  {background:#dbeafe;color:#1e40af;}
+.status-badge.pending  {background:#fef9c3;color:#854d0e;}
+.status-badge.failed   {background:#fee2e2;color:#991b1b;}
+.status-badge.disabled {background:var(--surface2);color:var(--muted);}
+.status-badge.inactive {background:var(--surface2);color:var(--muted);}
+
+[data-theme="dark"] .status-badge.active   {background:#14532d;color:#4ade80;}
+[data-theme="dark"] .status-badge.indexed  {background:#1e3a8a;color:#93c5fd;}
+[data-theme="dark"] .status-badge.pending  {background:#713f12;color:#fde047;}
+[data-theme="dark"] .status-badge.failed   {background:#7f1d1d;color:#fca5a5;}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .status-badge.active   {background:#14532d;color:#4ade80;}
+  :root:not([data-theme="light"]) .status-badge.indexed  {background:#1e3a8a;color:#93c5fd;}
+  :root:not([data-theme="light"]) .status-badge.pending  {background:#713f12;color:#fde047;}
+  :root:not([data-theme="light"]) .status-badge.failed   {background:#7f1d1d;color:#fca5a5;}
+}
+
+.row-actions{display:flex;gap:4px;align-items:center;}
+.act-btn{
+  border:none;background:none;cursor:pointer;padding:4px 6px;border-radius:5px;
+  font-size:.78rem;font-weight:500;display:inline-flex;align-items:center;gap:3px;
+  transition:background .12s,color .12s;
+}
+.act-btn.reindex{color:var(--accent);}
+.act-btn.reindex:hover{background:var(--accent-lt);}
+.act-btn.del{color:var(--danger);}
+.act-btn.del:hover{background:#fee2e2;}
+.act-btn:disabled{opacity:.45;cursor:default;}
+.act-btn:disabled:hover{background:none;}
+
+.files-empty{padding:28px;text-align:center;color:var(--muted);font-size:.88rem;}
+.admin-load-err{color:var(--danger);font-size:.82rem;padding:8px 0;}
+
+.sm-btn{
+  font-family:var(--f);font-size:.8rem;font-weight:500;
+  padding:5px 12px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--border);background:transparent;color:var(--fg);
+  transition:background .15s;display:inline-flex;align-items:center;gap:5px;
+}
+.sm-btn:hover{background:var(--surface2);}
+.sm-btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+.sm-btn.primary:hover{background:var(--accent2);}
 </style>
 </head>
 <body>
@@ -422,6 +533,7 @@ body{
   <div id="hdr">
     <div class="hdr-l">
       <button class="tab-btn active" id="tab-chat-btn">AI Chat</button>
+      <button class="tab-btn" id="tab-admin-btn">Admin</button>
     </div>
     <div class="hdr-r">
       <!-- identity badge (click to re-open identity dialog) -->
@@ -459,6 +571,65 @@ body{
     </div>
     <div class="hist-title">History</div>
     <div id="hist-list"></div>
+  </div>
+
+  <!-- admin panel -->
+  <div id="admin-panel">
+
+    <!-- upload -->
+    <div class="admin-section">
+      <div class="admin-section-title">Upload Documents</div>
+      <div class="upload-zone" id="upload-zone">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <strong>Drag &amp; drop files here</strong><br>
+        or click to browse — PDF, DOCX, TXT, etc.
+        <input type="file" id="upload-file-input" multiple accept=".pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.pptx">
+      </div>
+      <div class="upload-progress" id="upload-progress"><div class="upload-progress-bar" id="upload-progress-bar"></div></div>
+      <div id="upload-status" style="font-size:.82rem;margin-top:8px;color:var(--muted);"></div>
+    </div>
+
+    <!-- file list -->
+    <div class="admin-section">
+      <div class="admin-section-title">
+        Knowledge Base Files
+        <div class="section-actions">
+          <button class="sm-btn" id="btn-refresh-files">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            Refresh
+          </button>
+        </div>
+      </div>
+      <div class="files-toolbar">
+        <input type="text" id="files-search" placeholder="Search by name…">
+        <select id="files-status-filter">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="indexed">Indexed</option>
+          <option value="pending">Pending</option>
+          <option value="failed">Failed</option>
+          <option value="disabled">Disabled</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </div>
+      <div id="files-load-err" class="admin-load-err" hidden></div>
+      <div class="files-table-wrap">
+        <table class="files-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Language</th>
+              <th>Status</th>
+              <th>Uploaded</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="files-tbody"></tbody>
+        </table>
+        <div class="files-empty" id="files-empty" hidden>No files found.</div>
+      </div>
+    </div>
+
   </div>
 
   <!-- typing / stage status -->
@@ -1167,13 +1338,22 @@ function submitComment(historyId, text) {
 // ── history ─────────────────────────────────────────────────────────────────
 function switchTab(tab) {
   activeTab = tab;
-  const isChat = tab === "chat";
+  const isChat    = tab === "chat";
+  const isHistory = tab === "history";
+  const isAdmin   = tab === "admin";
+
   document.getElementById("chat-panel").style.display    = isChat ? "" : "none";
-  document.getElementById("history-panel").classList.toggle("active", !isChat);
+  document.getElementById("history-panel").classList.toggle("active", isHistory);
   document.getElementById("status").hidden               = !isChat;
   document.getElementById("suggestions").className       = isChat && suggestions.length ? "has-chips" : "";
   document.getElementById("input-bar").style.display     = isChat ? "" : "none";
   document.getElementById("tab-chat-btn").classList.toggle("active", isChat);
+
+  const adminPanel = document.getElementById("admin-panel");
+  if (adminPanel) adminPanel.classList.toggle("active", isAdmin);
+  const adminBtn = document.getElementById("tab-admin-btn");
+  if (adminBtn) adminBtn.classList.toggle("active", isAdmin);
+  if (isAdmin && allFiles.length === 0) loadFiles();
 }
 
 async function fetchSessions() {
@@ -1396,6 +1576,208 @@ function escHtml(s) {
 
 if (typeof marked !== "undefined") {
   marked.setOptions({ breaks: true, gfm: true });
+}
+
+// ── ADMIN ────────────────────────────────────────────────────────────────────
+const ADMIN_ROUTES = {
+  files:   `${BASE_URL}/files/`,
+  file:    (id) => `${BASE_URL}/files/${id}`,
+  reindex: (id) => `${BASE_URL}/files/${id}/reindex`,
+};
+
+let allFiles = [];
+
+document.getElementById("tab-admin-btn").addEventListener("click", () => switchTab("admin"));
+
+async function loadFiles() {
+  const err = document.getElementById("files-load-err");
+  err.hidden = true;
+  document.getElementById("files-empty").hidden = true;
+  document.getElementById("files-tbody").innerHTML =
+    `<tr><td colspan="5" style="padding:20px;text-align:center;color:var(--muted)">Loading…</td></tr>`;
+  try {
+    const res = await fetch(ADMIN_ROUTES.files, { headers: authHeaders() });
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    allFiles = Array.isArray(data) ? data : (data.data ?? []);
+    renderFilesTable();
+  } catch (e) {
+    err.textContent = `Failed to load files: ${e.message}`;
+    err.hidden = false;
+    document.getElementById("files-tbody").innerHTML = "";
+  }
+}
+
+function renderFilesTable() {
+  const q     = document.getElementById("files-search").value.toLowerCase();
+  const filt  = document.getElementById("files-status-filter").value.toLowerCase();
+  const tbody = document.getElementById("files-tbody");
+  const empty = document.getElementById("files-empty");
+
+  const rows = allFiles.filter(f => {
+    const name   = (f.original_name || f.file_name || f.name || "").toLowerCase();
+    const status = (f.lifecycle_status || f.status || "").toLowerCase();
+    return (!q || name.includes(q)) && (!filt || status === filt);
+  });
+
+  tbody.innerHTML = "";
+  empty.hidden = rows.length > 0;
+
+  rows.forEach(f => {
+    const id     = f.id ?? f.file_id;
+    const name   = f.original_name || f.file_name || f.name || `File ${id}`;
+    const lang   = f.language || f.document_language || "—";
+    const status = (f.lifecycle_status || f.status || "unknown").toLowerCase();
+    const proc   = (f.processing_status || "").toLowerCase();
+    const badge  = statusBadge(status, proc);
+    const date   = f.created_on ? new Date(f.created_on).toLocaleDateString() : "—";
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><span class="filename" title="${escHtml(name)}">${escHtml(name)}</span></td>
+      <td>${escHtml(lang)}</td>
+      <td>${badge}</td>
+      <td>${escHtml(date)}</td>
+      <td class="row-actions">
+        <button class="act-btn reindex" data-id="${id}" title="Re-parse and re-index">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          Reindex
+        </button>
+        <button class="act-btn del" data-id="${id}" data-name="${escHtml(name)}" title="Delete file">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+          Delete
+        </button>
+      </td>`;
+    tbody.append(tr);
+  });
+}
+
+function statusBadge(lifecycle, proc) {
+  if (proc === "failed") return `<span class="status-badge failed">Failed</span>`;
+  if (proc === "queued" || proc === "processing") return `<span class="status-badge pending">Processing</span>`;
+  const cls   = lifecycle || "unknown";
+  const label = lifecycle ? lifecycle.charAt(0).toUpperCase() + lifecycle.slice(1) : "Unknown";
+  return `<span class="status-badge ${cls}">${label}</span>`;
+}
+
+document.getElementById("files-search").addEventListener("input", renderFilesTable);
+document.getElementById("files-status-filter").addEventListener("change", renderFilesTable);
+document.getElementById("btn-refresh-files").addEventListener("click", loadFiles);
+
+document.getElementById("files-tbody").addEventListener("click", async (e) => {
+  const reindexBtn = e.target.closest(".act-btn.reindex");
+  const delBtn     = e.target.closest(".act-btn.del");
+
+  if (reindexBtn) {
+    const id = reindexBtn.dataset.id;
+    reindexBtn.disabled = true;
+    reindexBtn.textContent = "…";
+    try {
+      const res = await fetch(ADMIN_ROUTES.reindex(id), { method: "POST", headers: authHeaders() });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      showToast(res.ok ? "Reindex queued." : `Reindex failed (${res.status}).`);
+    } catch { showToast("Reindex failed — check connection."); }
+    finally {
+      reindexBtn.disabled = false;
+      reindexBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Reindex`;
+    }
+  }
+
+  if (delBtn) {
+    const id   = delBtn.dataset.id;
+    const name = delBtn.dataset.name;
+    if (!confirm(`Delete "${name}"?\n\nThis removes the file and its vectors from the knowledge base.`)) return;
+    delBtn.disabled = true;
+    try {
+      const res = await fetch(ADMIN_ROUTES.file(id), { method: "DELETE", headers: authHeaders() });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.ok) {
+        allFiles = allFiles.filter(f => (f.id ?? f.file_id) != id);
+        renderFilesTable();
+        showToast("File deleted.");
+      } else {
+        const body = await res.json().catch(() => ({}));
+        showToast(`Delete failed: ${body.detail || res.status}`);
+        delBtn.disabled = false;
+      }
+    } catch {
+      showToast("Delete failed — check connection.");
+      delBtn.disabled = false;
+    }
+  }
+});
+
+// ── upload ────────────────────────────────────────────────────────────────────
+const $uploadZone   = document.getElementById("upload-zone");
+const $uploadInput  = document.getElementById("upload-file-input");
+const $uploadProg   = document.getElementById("upload-progress");
+const $uploadBar    = document.getElementById("upload-progress-bar");
+const $uploadStatus = document.getElementById("upload-status");
+
+$uploadZone.addEventListener("click", () => $uploadInput.click());
+$uploadZone.addEventListener("dragover",  e => { e.preventDefault(); $uploadZone.classList.add("drag-over"); });
+$uploadZone.addEventListener("dragleave", () => $uploadZone.classList.remove("drag-over"));
+$uploadZone.addEventListener("drop", e => {
+  e.preventDefault();
+  $uploadZone.classList.remove("drag-over");
+  uploadFiles(e.dataTransfer.files);
+});
+$uploadInput.addEventListener("change", () => {
+  uploadFiles($uploadInput.files);
+  $uploadInput.value = "";
+});
+
+async function uploadFiles(fileList) {
+  if (!fileList?.length) return;
+  const files = Array.from(fileList);
+  $uploadProg.classList.add("active");
+  $uploadBar.style.width = "0%";
+  $uploadStatus.style.color = "var(--muted)";
+  $uploadStatus.textContent = `Uploading ${files.length} file(s)…`;
+
+  const fd = new FormData();
+  files.forEach(f => fd.append("files", f));
+
+  try {
+    let prog = 0;
+    const progTimer = setInterval(() => {
+      prog = Math.min(prog + 8, 85);
+      $uploadBar.style.width = prog + "%";
+    }, 180);
+
+    const res = await fetch(ADMIN_ROUTES.files, {
+      method: "POST",
+      headers: authHeaders(),
+      body: fd,
+    });
+
+    clearInterval(progTimer);
+    $uploadBar.style.width = "100%";
+
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      $uploadStatus.style.color = "var(--danger)";
+      $uploadStatus.textContent = `Upload failed: ${body.detail || res.status}`;
+      return;
+    }
+
+    const created = await res.json();
+    const count = Array.isArray(created) ? created.length : 1;
+    $uploadStatus.style.color = "var(--success)";
+    $uploadStatus.textContent = `${count} file(s) uploaded. Indexing will start shortly.`;
+    showToast(`${count} file(s) uploaded.`);
+    await loadFiles();
+  } catch {
+    $uploadStatus.style.color = "var(--danger)";
+    $uploadStatus.textContent = "Upload failed — check connection.";
+  } finally {
+    setTimeout(() => {
+      $uploadProg.classList.remove("active");
+      $uploadBar.style.width = "0%";
+    }, 1200);
+  }
 }
 </script>
 </body>

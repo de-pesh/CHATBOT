@@ -38,7 +38,8 @@ from app.logic.files import (
 )
 from app.logic.http import attachment_disposition
 from app.logic.versions import VERSION_LABEL_PATTERN
-from app.models.files import FileCreate, FileLifecycleStatus, FileResponse, FileStatusResponse, ProcessingStatus
+from app.config import collection_name_for, disabled_collection_name_for
+from app.models.files import DocumentLanguage, FileCreate, FileLifecycleStatus, FileResponse, FileStatusResponse, ProcessingStatus
 from app.services.db.database_service import DatabaseService
 from app.services.db.stored_procedures import StoredProcedures
 from app.services.kb import kb_service
@@ -103,6 +104,12 @@ async def create_files(
                     "'policy_2025.pdf' both with document_key='policy' to link them as one document.",
     ),
     effective_date: date | None = Query(None, description="When this version takes effect (YYYY-MM-DD)."),
+    document_language: DocumentLanguage = Query(
+        DocumentLanguage.EN,
+        description="Language of the document. Controls which MongoDB collection the chunks are indexed into: "
+                    "'en' -> chatbot_policies (default), 'ar' -> chatbot_policies_ar, "
+                    "'mixed' -> chatbot_policies_mixed.",
+    ),
     db_service: DatabaseService = Depends(get_db_service),
     file_storage_service: FileStorageService = Depends(get_file_storage_service),
     chatbot_queue: MessageQueueService = Depends(get_chatbot_queue),
@@ -153,7 +160,8 @@ async def create_files(
         # vector_store_file_id/extracted_text_path stay null until kb_worker's add_file_handler
         # parses and indexes the file and writes them back onto this row.
         file_response = await controller.create_file(
-            FileCreate(name=filename, mimetype=file.content_type, file_path=file_url), current_user.email,
+            FileCreate(name=filename, mimetype=file.content_type, file_path=file_url, document_language=document_language),
+            current_user.email,
         )
 
         await _remember_hash(db_service, file_response.id, content_hash)
@@ -166,6 +174,7 @@ async def create_files(
             "name": filename,
             "mimetype": file.content_type,
             "user_id": current_user.email,
+            "document_language": document_language.value,
             **version,
         })
 
@@ -316,6 +325,7 @@ async def reindex_file(
         "name": record.name,
         "mimetype": record.mimetype,
         "user_id": current_user.email,
+        "document_language": (record.document_language or DocumentLanguage.EN).value,
     }
     if record.document_key:
         payload["document_key"] = record.document_key
@@ -451,8 +461,9 @@ async def update_file_status(
     vector_store_file_id = file_record.vector_store_file_id
 
     if vector_store_file_id:
-        active_col = settings.MONGODB_COLLECTION_NAME
-        disabled_col = settings.MONGODB_DISABLED_COLLECTION_NAME
+        lang = (file_record.document_language or DocumentLanguage.EN).value
+        active_col = collection_name_for(lang, settings)
+        disabled_col = disabled_collection_name_for(lang, settings)
         from_col = disabled_col if is_active else active_col
         to_col = active_col if is_active else disabled_col
         try:

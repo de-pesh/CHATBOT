@@ -3,6 +3,26 @@ from enum import StrEnum
 
 from app.logic.queue_codec import task_timeout
 
+_LANGUAGE_EN = "en"
+_LANGUAGE_AR = "ar"
+_LANGUAGE_MIXED = "mixed"
+_KNOWN_LANGUAGES = {_LANGUAGE_EN, _LANGUAGE_AR, _LANGUAGE_MIXED}
+
+
+def collection_for(payload: dict, settings) -> str:
+    """The vector-store collection name for the document described by `payload`.
+
+    Uses payload['document_language'] ('en', 'ar', 'mixed'); falls back to
+    settings.VECTOR_COLLECTION_NAME (the English default) for unknown or absent values,
+    so tasks queued before this field was added continue to work correctly.
+    """
+    lang = (payload.get("document_language") or _LANGUAGE_EN).lower()
+    if lang == _LANGUAGE_AR:
+        return settings.VECTOR_COLLECTION_NAME_AR
+    if lang == _LANGUAGE_MIXED:
+        return settings.VECTOR_COLLECTION_NAME_MIXED
+    return settings.VECTOR_COLLECTION_NAME
+
 
 class PolicyActionType(StrEnum):
     CREATE = "create"
@@ -81,7 +101,12 @@ def index_metadata(file_id, file_name: str, payload: dict | None = None) -> dict
     indexer mints its own id, which comes back as `indexed_id` and is what actually
     ties the vector chunks to the SQL row.
     """
-    metadata = {"source_file_id": str(file_id), "file_name": file_name}
+    lang = (payload.get("document_language") or _LANGUAGE_EN).lower() if payload else _LANGUAGE_EN
+    metadata = {
+        "source_file_id": str(file_id),
+        "file_name": file_name,
+        "language": lang if lang in _KNOWN_LANGUAGES else _LANGUAGE_EN,
+    }
     if payload and payload.get("document_key"):
         # A versioned upload. Its chunks start out NOT latest, so they are invisible to a search until the file
         # record is updated and the latest version is elected (controllers/version_controller.sync_document).

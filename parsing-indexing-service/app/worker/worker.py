@@ -17,6 +17,7 @@ from app.indexing.handler import index_handler
 from app.logic.audit import record_ingest
 from app.logic.files import extract_blob_path_from_url
 from app.logic.kb_jobs import (
+    collection_for,
     failure_reason,
     file_fields,
     file_id_of,
@@ -56,12 +57,37 @@ def _wanted(row: FileInDB | None) -> bool:
     return should_ingest(row is not None, row is not None and row.is_active)
 
 
-async def _discard_chunks(settings: Settings, vector_store_file_ids: list[str]) -> None:
+async def _trigger_terminology_extract(settings: Settings, file_id, lang: str = "ar", vector_store_file_id: str | None = None) -> None:
+    """Best-effort: tell main-service to build the Arabic terminology dictionary for this file.
+
+    Uses the same pattern as the catalog-refresh notification. Fire-and-forget —
+    a failure here does not affect the indexed document, it just means the
+    glossary will not be available for translation until the next reindex.
+    `lang` is forwarded so the endpoint knows which collection to fetch chunks from.
+    `vector_store_file_id` is the UUID stored as metadata.source_file_id in MongoDB chunks;
+    without it the endpoint cannot find the chunks (chunks store a UUID, not the SQL file_id).
+    """
+    main_url = (settings.MAIN_SERVICE_URL or "").rstrip("/")
+    if not main_url:
+        return
+    try:
+        import httpx
+        url = f"{main_url}/internal/terminology/extract/{file_id}?lang={lang}"
+        if vector_store_file_id:
+            url += f"&vsid={vector_store_file_id}"
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.post(url)
+    except Exception:
+        logger.warning("Could not trigger terminology extraction for file %s.", file_id, exc_info=True)
+
+
+async def _discard_chunks(settings: Settings, vector_store_file_ids: list[str], collection_name: str | None = None) -> None:
+    target = collection_name or settings.VECTOR_COLLECTION_NAME
     for vector_store_file_id in vector_store_file_ids:
         try:
             async with create_vector_store(settings) as vector_store:
                 await vector_store.deactivate_data_by_source_id(
-                    collection_name=settings.VECTOR_COLLECTION_NAME,
+                    collection_name=target,
                     source_file_id=vector_store_file_id,
                 )
             logger.info("Removed superseded knowledge-base document %s.", vector_store_file_id)
@@ -96,6 +122,7 @@ async def add_file_handler(
     file_name: str | None = None
     try:
         file_id = file_id_of(payload)
+        target_collection = collection_for(payload, settings)
         original_file_path = source_path(payload)
         row = await _current_row(file_controller, file_id)
         if not _wanted(row):
@@ -122,7 +149,7 @@ async def add_file_handler(
         async with create_vector_store(settings) as vector_store:
             indexed_id = await index_handler(
                 file_path=parsed_file_path,
-                collection_name=settings.VECTOR_COLLECTION_NAME,
+                collection_name=target_collection,
                 metadata=index_metadata(file_id, file_name, payload),
                 storage_service=storage,
                 vector_store=vector_store,
@@ -164,16 +191,24 @@ async def add_file_handler(
             else:
                 logger.info("File %s was deleted during ingestion; discarding indexed chunks.", file_id)
         finally:
-            await asyncio.shield(_discard_chunks(settings, stale_chunk_sets(seen_ids, indexed_id, recorded)))
+            await asyncio.shield(_discard_chunks(settings, stale_chunk_sets(seen_ids, indexed_id, recorded), collection_name=target_collection))
         if not recorded:
             return
 
         # 4. Elect the latest version and mirror it onto all version chunks.
-        await sync_document(db_service, settings, payload.get("document_key"))
+        await sync_document(db_service, settings, payload.get("document_key"), collection_name=target_collection)
 
         # 5. Notify main-service to refresh the knowledge-base catalog descriptions.
         if catalog is not None:
             await catalog.refresh()
+
+        # 6. For Arabic and mixed documents: ask main-service to build (or rebuild)
+        #    the terminology dictionary from the indexed chunks, so translate steps
+        #    can use accurate framework-level Arabic terminology. Mixed documents are
+        #    bilingual and may contain Arabic regulatory terms that belong in the glossary.
+        lang = (payload.get("document_language") or "en").lower()
+        if lang in ("ar", "mixed"):
+            asyncio.create_task(_trigger_terminology_extract(settings, file_id, lang=lang, vector_store_file_id=indexed_id))
 
         await record_ingest(
             db_service,

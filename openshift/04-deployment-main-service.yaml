@@ -77,3 +77,10 @@ spec:
             limits:
               cpu: "1"
               memory: "1Gi"
+          volumeMounts:
+            - name: filestore
+              mountPath: /mnt/filestore
+      volumes:
+        - name: filestore
+          persistentVolumeClaim:
+            claimName: chatbot-file-store

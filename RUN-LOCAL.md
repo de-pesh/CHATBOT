@@ -60,9 +60,9 @@ Only **Node.js 22+** needs to be installed on the machine. `run-local.ps1` runs 
 
 ## 6. Ports & System Endpoints
 
-| | |
-|---|---|
-| **http://localhost:3006** | Web UI |
-| **http://127.0.0.1:8000** | API (`/docs` for Swagger) |
-| **http://127.0.0.1:8000/prompts** | Prompt Management API (GET, PUT, reset) |
+|                                                   |                                                         |
+| ------------------------------------------------- | ------------------------------------------------------- |
+| **http://localhost:3006**                   | Web UI                                                  |
+| **http://127.0.0.1:8000**                   | API (`/docs` for Swagger)                             |
+| **http://127.0.0.1:8000/prompts**           | Prompt Management API (GET, PUT, reset)                 |
 | **http://127.0.0.1:8000/files/{id}/status** | File Status API (`ACTIVE`, `DISABLE`, `INACTIVE`) |

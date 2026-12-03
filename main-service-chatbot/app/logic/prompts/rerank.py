@@ -5,7 +5,7 @@ import json
 
 def fetch_rerank_prompt(
     query_text: str, candidates: list, top_k: int, id_chars: int, passage_chars: int,
-    short_ids: bool = False, compare_versions: bool = False,
+    short_ids: bool = False, compare_versions: bool = False, list_coverage: bool = False,
 ):
     """
     Constructs a prompt asking the model to reorder retrieved passages by
@@ -65,6 +65,15 @@ def fetch_rerank_prompt(
             "each version that appears above — both sides must be represented in your ranked list."
         )
 
+    coverage_line = ""
+    if list_coverage:
+        coverage_line = (
+            "\n    This question asks for a complete list (stages, steps, phases, types, etc.). "
+            "Ensure your ranked list covers EACH item in that list — include passages about "
+            "later items (stage 3, step 4, phase 5…) even if they appear less prominent "
+            "individually. Missing an item is worse than including a less-central passage."
+        )
+
     rerank_prompt = f"""You are ranking retrieved passages by how relevant they are to a user's question.
 
     Passages:
@@ -75,7 +84,7 @@ def fetch_rerank_prompt(
     Return the ids of the passages that actually help answer the question,
     ordered from most to least relevant. Leave out any passage that is not
     relevant, even if that means returning fewer than {top_k} ids. Return at
-    most {top_k} ids.{reply_line}{compare_line}
+    most {top_k} ids.{reply_line}{compare_line}{coverage_line}
 
     Output strictly in JSON like:
     ```json

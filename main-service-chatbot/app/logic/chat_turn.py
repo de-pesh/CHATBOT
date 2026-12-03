@@ -138,3 +138,83 @@ def needs_translation(query_language: str | None, query_text: str, response: str
 def split_chat(messages: list) -> tuple[list, dict]:
     """(the conversation so far, the latest message) of a chat payload."""
     return messages[:-1], messages[-1]
+
+
+# Vocabulary that signals the query expects a list of ordered/typed items.
+_LIST_INDICATORS_EN = frozenset({
+    "stage", "stages", "step", "steps", "phase", "phases",
+    "type", "types", "element", "elements", "pillar", "pillars",
+    "component", "components", "part", "parts", "category", "categories",
+    "criterion", "criteria", "principle", "principles",
+    "requirement", "requirements", "aspect", "aspects",
+    "point", "points", "item", "items", "layer", "layers", "tier", "tiers",
+    "factor", "factors", "dimension", "dimensions", "objective", "objectives",
+})
+# Arabic equivalents (tokenised on whitespace like the rest of the query).
+_LIST_INDICATORS_AR = frozenset({
+    "مرحلة", "مراحل", "خطوة", "خطوات", "نوع", "أنواع",
+    "ركيزة", "ركائز", "متطلب", "متطلبات", "معيار", "معايير",
+    "مبدأ", "مبادئ", "عنصر", "عناصر", "جزء", "أجزاء",
+    "طبقة", "طبقات", "بُعد", "أبعاد", "هدف", "أهداف",
+})
+_ORDINALS_EN = ("first", "second", "third", "fourth", "fifth", "sixth")
+_ORDINALS_AR = ("الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة")
+
+_LATIN_MAX_CODEPOINT = 0x024F  # end of Latin Extended-B; covers all Latin-script letters
+
+
+def _is_mostly_latin(text: str) -> bool:
+    """True when the majority of alphabetic characters in `text` are Latin script."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    return sum(1 for c in letters if ord(c) <= _LATIN_MAX_CODEPOINT) / len(letters) >= 0.7
+
+
+def is_list_query(query_text: str) -> bool:
+    """True when the query asks for a set of enumerable items (stages, steps, types, etc.)."""
+    lower_words = set(query_text.lower().split())
+    return bool(lower_words & _LIST_INDICATORS_EN) or bool(set(query_text.split()) & _LIST_INDICATORS_AR)
+
+
+def expand_for_list(questions: list[str], standalone: str, max_extras: int, arabic: bool = False) -> list[str]:
+    """Add ordinal sub-queries that bias vector search toward each section of a multi-part answer.
+
+    For "what are the 4 stages of risk management":
+      "first what are the 4 stages of risk management" → pulls stage-1 chunks
+      "second what are the 4 stages of risk management" → pulls stage-2 chunks
+      etc.
+    For Arabic queries, Arabic ordinals are added for the Arabic standalone (Arabic collection)
+    AND English ordinals are added for the first Latin-script alternate from the rewrite
+    (English/mixed collection, reached by the fallback path). Without the English ordinals,
+    list-section coverage in the fallback path would rely only on the unordered English
+    alternates, missing stage/step chunks that only appear under their section heading.
+    """
+    base = standalone or (questions[0] if questions else "")
+    if not base:
+        return questions
+    seen = {q.lower().strip() for q in questions}
+    result = list(questions)
+
+    if arabic:
+        # Arabic ordinals for the Arabic standalone → Arabic collection search
+        for ordinal in _ORDINALS_AR[:max(max_extras, 0)]:
+            sub = f"{ordinal} {base}"
+            if sub.lower() not in seen:
+                result.append(sub)
+                seen.add(sub.lower())
+        # English ordinals for the first Latin-script cross-lingual alternate → English/mixed fallback
+        en_base = next((q for q in questions if q != base and _is_mostly_latin(q)), None)
+        if en_base:
+            for ordinal in _ORDINALS_EN[:max(max_extras // 2, 0)]:
+                sub = f"{ordinal} {en_base}"
+                if sub.lower() not in seen:
+                    result.append(sub)
+                    seen.add(sub.lower())
+    else:
+        for ordinal in _ORDINALS_EN[:max(max_extras, 0)]:
+            sub = f"{ordinal} {base}"
+            if sub.lower() not in seen:
+                result.append(sub)
+                seen.add(sub.lower())
+    return result

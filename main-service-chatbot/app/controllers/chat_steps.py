@@ -15,8 +15,10 @@ from app.config import Settings
 from app.controllers.chat_context import fetch_context
 from app.logic.chat_events import diversion_events, no_evidence_events, result_event
 from app.logic.chat_turn import (
+    expand_for_list,
     history_for_model,
     intent_verdict,
+    is_list_query,
     is_simple_greeting,
     needs_translation,
     query_text_of,
@@ -26,7 +28,7 @@ from app.logic.chat_turn import (
     usable_rewrite,
     wants_intent_check,
 )
-from app.logic.language import answered_in_query_script, wrong_script
+from app.logic.language import answered_in_query_script, script_of, wrong_script
 from app.logic.prompts import (
     ENGLISH,
     INTENT_CHITCHAT,
@@ -200,6 +202,13 @@ class ChatTurn:
         # Which versions of a document the question is about (logic/versions.py): the latest unless it asks otherwise.
         self.version_scope = detect_scope(self.query_text) if settings.VERSION_DETECTION_ENABLED else LATEST
         self.trace["version_scope"] = str(self.version_scope.mode) + (f":{self.version_scope.token}" if self.version_scope.token else "")
+        # True when an Arabic question found no Arabic documents and fell back to English/mixed sources.
+        # Used in translate() to request framework-quality Arabic rather than a generic translation.
+        self._arabic_fallback: bool = False
+        # The actual collections searched in retrieve(); set by retrieve() and used in finished()
+        # and no_evidence() so result.collections is accurate and suggested-question verification
+        # searches the right collection instead of always defaulting to the English one.
+        self._searched_collections: list[str] = [settings.MONGODB_COLLECTION_NAME]
 
     # --- knowledge-base catalog ---
 
@@ -269,27 +278,118 @@ class ChatTurn:
             usable_rewrite, "rewrite",
         )
         logger.info("Rephrased questions: %s", data)
-        parsed = parse_new_queries(data, self.query_text, s.REWRITE_MAX_QUERIES, s.REWRITE_EXPANSION_BUDGET)
-        self.trace["queries"] = [clipped(q, s.TRACE_QUERY_MAX_CHARS) for q in parsed[0]]
-        self.trace["language"] = parsed[1]
-        return parsed
+        questions, language, standalone = parse_new_queries(data, self.query_text, s.REWRITE_MAX_QUERIES, s.REWRITE_EXPANSION_BUDGET)
+        if s.LIST_EXPANSION_ENABLED and is_list_query(self.query_text):
+            questions = expand_for_list(questions, standalone, s.LIST_EXPANSION_MAX_EXTRAS, arabic=self._is_arabic_query())
+            logger.info("List query detected; expanded to %d sub-queries.", len(questions))
+        self.trace["queries"] = [clipped(q, s.TRACE_QUERY_MAX_CHARS) for q in questions]
+        self.trace["language"] = language
+        return questions, language, standalone
 
-    async def retrieve(self, questions: list) -> list:
-        """The hits from searching each question at once, fused by rank across the questions; a failed search costs only its own hits."""
-        s = self.settings
+    def _is_arabic_query(self) -> bool:
+        return script_of(
+            self.query_text,
+            self._script_args["query_min_letters"],
+            self._script_args["script_share"],
+        ) == "arabic"
+
+    async def _gather_collection(self, questions: list, collection_name: str) -> tuple[list, list, int]:
+        """Runs fetch_context for all questions against one collection. Returns split_search_results tuple."""
         results = await asyncio.gather(
             *(fetch_context(
-                self._search, collection_name=s.MONGODB_COLLECTION_NAME, search_query=q, limit=s.SEARCH_RESULT_LIMIT,
-                version_scope=self.version_scope,
+                self._search, collection_name=collection_name, search_query=q,
+                limit=self.settings.SEARCH_RESULT_LIMIT, version_scope=self.version_scope,
             ) for q in questions),
             return_exceptions=True,
         )
-        hit_lists, failures, empty = split_search_results(results)
-        for failure in failures:
+        return split_search_results(results)
+
+    async def retrieve(self, questions: list) -> list:
+        """The hits from searching each question at once, fused by rank across the questions; a failed search costs only its own hits.
+
+        For Arabic questions the Arabic collection is searched first. If it yields enough hits
+        (>= ARABIC_SEARCH_MIN_HITS after the relevance floor), those are used as-is so the answer
+        comes from Arabic documents and needs no translation. Otherwise the English and mixed
+        collections are also searched and the results are combined, while the Arabic hits are stored
+        in self._arabic_passages for use as terminology context in the translate step.
+        """
+        s = self.settings
+
+        if self._is_arabic_query():
+            ar_hit_lists, ar_failures, ar_empty = await self._gather_collection(questions, s.MONGODB_COLLECTION_NAME_AR)
+            for f in ar_failures:
+                logger.error("Arabic context fetch failed: %s", f, exc_info=f)
+            if ar_empty:
+                logger.info("Arabic context fetch returned no results for %d query(ies).", ar_empty)
+
+            # Apply floor to raw scores before fusion (same logic as the English path below).
+            if s.MIN_RELEVANCE_SCORE > 0:
+                ar_hit_lists = [
+                    [h for h in hits if float(h.get("score") or 0.0) >= s.MIN_RELEVANCE_SCORE]
+                    for hits in ar_hit_lists
+                ]
+            ar_fused = fuse_query_hits(ar_hit_lists, s.QUERY_FUSION_RRF_K)
+
+            if len(ar_fused) >= s.ARABIC_SEARCH_MIN_HITS:
+                # Enough Arabic content — answer directly from Arabic docs; no translation needed.
+                self.timer.lap("retrieve_ms")
+                self.trace["top_score"] = top_score_of([h for hits in ar_hit_lists for h in hits])
+                self.trace["retrieved"] = hits_summary(ar_fused, s.TRACE_MAX_HITS)
+                self.trace["ar_primary"] = True
+                self._searched_collections = [s.MONGODB_COLLECTION_NAME_AR]
+                return ar_fused
+
+            # Arabic docs not found — fall back to English + mixed and flag for framework-Arabic translation.
+            logger.info(
+                "Arabic query: only %d hit(s) in Arabic collection; falling back to English/mixed.",
+                len(ar_fused),
+            )
+            self._arabic_fallback = True
+            combined_hit_lists = list(ar_hit_lists)
+            total_tasks = len(questions)
+
+            en_hit_lists, en_failures, _ = await self._gather_collection(questions, s.MONGODB_COLLECTION_NAME)
+            for f in en_failures:
+                logger.error("English context fetch failed: %s", f, exc_info=f)
+            combined_hit_lists.extend(en_hit_lists)
+            total_tasks += len(questions)
+
+            mx_hit_lists, mx_failures, _ = await self._gather_collection(questions, s.MONGODB_COLLECTION_NAME_MIXED)
+            for f in mx_failures:
+                logger.warning("Mixed context fetch failed: %s", f, exc_info=f)
+            combined_hit_lists.extend(mx_hit_lists)
+            total_tasks += len(questions)
+
+            all_failures = ar_failures + en_failures + mx_failures
+            if all_failures and len(all_failures) == total_tasks:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "The knowledge-base search is unavailable right now. Please try again in a moment.",
+                )
+
+            self.timer.lap("retrieve_ms")
+            self.trace["top_score"] = top_score_of([h for hits in combined_hit_lists for h in hits])
+            self.trace["ar_primary"] = False
+            fused = fuse_query_hits(combined_hit_lists, s.QUERY_FUSION_RRF_K)
+            self.trace["retrieved"] = hits_summary(fused, s.TRACE_MAX_HITS)
+            self._searched_collections = [s.MONGODB_COLLECTION_NAME_AR, s.MONGODB_COLLECTION_NAME, s.MONGODB_COLLECTION_NAME_MIXED]
+            return fused
+
+        # Non-Arabic query: search the English collection AND the mixed collection.
+        # Mixed documents (document_language='mixed') are bilingual; their English portions
+        # are fully relevant to English queries but invisible if only the English collection
+        # is searched.
+        en_hit_lists, en_failures, en_empty = await self._gather_collection(questions, s.MONGODB_COLLECTION_NAME)
+        mx_hit_lists, mx_failures, mx_empty = await self._gather_collection(questions, s.MONGODB_COLLECTION_NAME_MIXED)
+        for failure in en_failures:
             logger.error("Context fetch failed for one query: %s", failure, exc_info=failure)
-        if empty:
-            logger.warning("Context fetch returned no results for %d query(ies).", empty)
-        if failures and len(failures) == len(results):
+        for failure in mx_failures:
+            logger.warning("Mixed context fetch failed for one query: %s", failure, exc_info=failure)
+        if en_empty:
+            logger.warning("Context fetch returned no results for %d query(ies).", en_empty)
+        all_failures = en_failures + mx_failures
+        total_tasks = len(questions) * 2
+        if all_failures and len(all_failures) == total_tasks:
             # Not one search got an answer, so the knowledge base was not consulted at all. Generating
             # from no passages would tell the user "ask about the topics in my knowledge base" about a
             # question it covers - an outage reported as their mistake, and saved to their history.
@@ -297,7 +397,9 @@ class ChatTurn:
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "The knowledge-base search is unavailable right now. Please try again in a moment.",
             )
+        hit_lists = en_hit_lists + mx_hit_lists
         self.timer.lap("retrieve_ms")
+        self._searched_collections = [s.MONGODB_COLLECTION_NAME, s.MONGODB_COLLECTION_NAME_MIXED]
         # The floor applies to the store's own scores, before the fusion below replaces them with rank
         # scores on a different scale; top_score is the best raw one, so a turn stopped by the floor
         # still shows how close it came.
@@ -310,6 +412,7 @@ class ChatTurn:
             hit_lists = kept_lists
         fused = fuse_query_hits(hit_lists, s.QUERY_FUSION_RRF_K)
         self.trace["retrieved"] = hits_summary(fused, s.TRACE_MAX_HITS)
+        logger.debug("[RETRIEVAL] %d chunk(s) after fusion: %s", len(fused), hits_summary(fused, s.TRACE_MAX_HITS))
         return fused
 
     async def rerank(self, hits: list) -> list:
@@ -343,6 +446,7 @@ class ChatTurn:
                 fetch_rerank_prompt(
                     self.query_text, candidates, s.RERANK_TOP_K, s.RERANK_ID_CHARS, s.RERANK_PASSAGE_CHARS,
                     short_ids=s.RERANK_SHORT_IDS, compare_versions=comparing,
+                    list_coverage=is_list_query(self.query_text),
                 ),
                 usable_rerank, "rerank",
             )
@@ -359,6 +463,7 @@ class ChatTurn:
             result = balance_versions(result, deduped, s.RERANK_TOP_K, s.RERANK_COMPARE_MIN_PER_VERSION)
         self.timer.lap("rerank_ms")
         self.trace["reranked"] = hits_summary(result, s.TRACE_MAX_HITS)
+        logger.debug("[RERANK] %d chunk(s) after rerank: %s", len(result), hits_summary(result, s.TRACE_MAX_HITS))
         return result
 
     # --- evidence gate ---
@@ -374,7 +479,7 @@ class ChatTurn:
         """The events for a turn the evidence gate answered without calling the model."""
         logger.info("No usable passages for this question: answering with the no-evidence reply.")
         self.timer.since_turn("pipeline_ms")
-        return no_evidence_events(reply, [self.settings.MONGODB_COLLECTION_NAME], self.timer.timings, self.trace)
+        return no_evidence_events(reply, self._searched_collections, self.timer.timings, self.trace)
 
     # --- answer ---
 
@@ -410,7 +515,20 @@ class ChatTurn:
     async def translate(self, response: str, language: str | None) -> str:
         """The answer in the query's language, or `response` as it stands if no usable translation comes back."""
         try:
-            messages = format_translate_prompt(query_text=self.query_text, answer_text=response)
+            # Load the framework glossary for ANY Arabic query, not just the fallback path.
+            # Scenario A (Arabic primary docs) can still need translation when the LLM answers
+            # in the wrong script, and must use the same authoritative terminology.
+            is_arabic_query = self._is_arabic_query()
+            glossary: list | None = None
+            if is_arabic_query:
+                from app.services.terminology_store import load_all_terms
+                glossary = await load_all_terms(self.settings) or None
+            messages = format_translate_prompt(
+                query_text=self.query_text,
+                answer_text=response,
+                arabic_framework_terms=is_arabic_query,
+                glossary=glossary,
+            )
             # Usable: every citation marker came back, and - when the question is known not to
             # be English - the text actually changed (see is_usable_translation).
             # An answer already in the query's script (Urdu written in Arabic letters, say) may
@@ -441,6 +559,6 @@ class ChatTurn:
     def finished(self, response: str, sources: list, passages: dict | None = None) -> dict:
         self.timer.since_turn("pipeline_ms")
         return result_event(
-            response, [self.settings.MONGODB_COLLECTION_NAME], sources, self.timer.timings, passages=passages,
+            response, self._searched_collections, sources, self.timer.timings, passages=passages,
             trace=self.trace, version_scope=self.version_scope,
         )

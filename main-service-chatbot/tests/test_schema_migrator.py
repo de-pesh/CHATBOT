@@ -137,8 +137,7 @@ def _settings(**overrides) -> Settings:
     base = dict(
         _env_file=None, REDIS_URL="redis://localhost:6379/0", CHATBOT_QUEUE_NAME="q",
         DB_CONNECTION_STRING="Server=db;Database=chatbot", SECRET_KEY="x", KB_WORKER_ENABLED=False,
-        LLM_TYPE="azure", AZURE_OPENAI_API_KEY="k", AZURE_OPENAI_ENDPOINT="https://e.openai.azure.com/",
-        AZURE_OPENAI_DEPLOYMENT_NAME="d",
+        LLM_TYPE="litellm", LITELLM_BASE_URL="http://litellm:4000", LITELLM_API_KEY="k", LITELLM_MODEL_NAME="gpt-4o",
     )
     return Settings(**{**base, **overrides})
 

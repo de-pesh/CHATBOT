@@ -51,14 +51,19 @@ def _stored_name(metadata: dict) -> str:
     return key.rsplit("/", 1)[-1]
 
 
+_TRACE_TEXT_CHARS = 600  # characters of chunk text kept in the trace for audit purposes
+
+
 def hit_summary(hit: dict) -> dict:
-    """One retrieved passage as the trace records it: id, where it came from, how it scored."""
+    """One retrieved passage as the trace records it: id, file, page, score, and a text preview."""
     metadata = hit.get("metadata") or {}
+    text = (metadata.get("textContent") or "").strip()
     return {
         "id": str(hit.get("id") or "")[:64],
         "file": (metadata.get("file_name") or _stored_name(metadata))[:200],
         "page": metadata.get("page_number"),
         "score": round(float(hit.get("score") or 0.0), 4),
+        "text": text[:_TRACE_TEXT_CHARS] if text else None,
     }
 
 

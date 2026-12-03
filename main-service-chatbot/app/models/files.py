@@ -20,6 +20,13 @@ class FileLifecycleStatus(str, Enum):
     DISABLE = "DISABLE"
     INACTIVE = "INACTIVE"
 
+
+class DocumentLanguage(str, Enum):
+    EN = "en"        # English — indexed into chatbot_policies
+    AR = "ar"        # Arabic — indexed into chatbot_policies_ar
+    MIXED = "mixed"  # Bilingual/mixed — indexed into chatbot_policies_mixed
+
+
 # Base model for common attributes
 class FileBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255, description="Name of the file")
@@ -29,7 +36,7 @@ class FileBase(BaseModel):
 
 # Model for creating a new file (input)
 class FileCreate(FileBase):
-    pass
+    document_language: DocumentLanguage = Field(DocumentLanguage.EN, description="Language of the document — determines which MongoDB collection the chunks go into")
 
 # Model for file data as stored in the database (includes DB-generated fields)
 class FileInDB(FileBase):
@@ -44,6 +51,7 @@ class FileInDB(FileBase):
     version_label: str | None = Field(None, description="The version's own name, e.g. '3.2', from the file name or the upload")
     effective_date: date | None = Field(None, description="When this version took effect, if the uploader said")
     created_on: datetime = Field(..., description="Timestamp when the file record was created")
+    document_language: DocumentLanguage = Field(DocumentLanguage.EN, description="Language collection the chunks were indexed into")
     created_by: str = Field(..., description="User who created the file record")
     updated_on: datetime | None = Field(None, description="Timestamp when the file record was last updated")
     updated_by: str | None = Field(None, description="User who last updated the file record")
