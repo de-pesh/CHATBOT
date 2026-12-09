@@ -414,6 +414,8 @@ class MongoEmbeddingStore(VectorStore):
         for doc in docs:
             doc.pop("_id", None)
         try:
+            # Delete any pre-existing copies in dst first so retries don't create duplicates.
+            await dst.delete_many(filter_)
             await dst.insert_many(docs, ordered=False)
         except Exception as e:
             logger.error(f"move_chunks: insert into '{to_collection}' failed for {source_file_id}: {e}", exc_info=True)
