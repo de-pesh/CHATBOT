@@ -44,6 +44,26 @@ from app.services.vector.vector_store import VectorStore
 logger = logging.getLogger(__name__)
 
 
+def _bm25_text(doc: dict[str, Any]) -> str:
+    """Text indexed by BM25 for one chunk.
+
+    Includes the section heading (when absent from textContent) and any Arabic
+    article/clause references so that exact-name queries can find any sub-chunk
+    of a long section and Arabic methodology references are lexically searchable.
+    """
+    text = doc.get(TEXT_FIELD) or ""
+    meta = doc.get("metadata") or {}
+    heading = meta.get("section_heading") or ""
+    arabic_refs = meta.get("arabic_refs") or []
+    parts = []
+    if heading and not text.startswith(heading):
+        parts.append(heading)
+    parts.append(text)
+    if arabic_refs:
+        parts.append(" ".join(arabic_refs))
+    return "\n".join(parts)
+
+
 def _mql_matches_hit(hit: dict[str, Any], version_filter: dict[str, Any]) -> bool:
     """Evaluate the simple MQL dicts produced by version_filter_for() against a hit.
     Supports equality and {$ne: v} / {$eq: v} — the only operators we emit."""
@@ -331,6 +351,50 @@ class MongoEmbeddingStore(VectorStore):
                      f"with source_file_id: {source_file_id}")
         return result.modified_count
 
+    async def hard_delete_by_source_id(
+        self,
+        source_file_id: str,
+        collection_name: str | None = None,
+    ) -> int:
+        """Permanently removes every chunk of one document from the collection.
+        Returns how many documents were deleted; errors propagate."""
+        collection = self._coll(collection_name)
+        if collection is None:
+            return 0
+        result = await collection.delete_many({"metadata.source_file_id": source_file_id})
+        logger.info(f"Hard-deleted {result.deleted_count} documents from '{collection.name}' "
+                    f"with source_file_id: {source_file_id}")
+        return result.deleted_count
+
+    async def update_version_metadata(
+        self,
+        source_file_id: str,
+        is_latest: bool,
+        version_no: int | None = None,
+        version_label: str | None = None,
+        document_key: str | None = None,
+        collection_name: str | None = None,
+    ) -> int:
+        """Stamps version fields onto every chunk of one document. Returns how many chunks changed."""
+        collection = self._coll(collection_name)
+        if collection is None:
+            return 0
+        fields: dict = {"metadata.is_latest": is_latest}
+        if version_no is not None:
+            fields["metadata.version_no"] = version_no
+        if version_label is not None:
+            fields["metadata.version_label"] = version_label
+        if document_key is not None:
+            fields["metadata.document_key"] = document_key
+        result = await collection.update_many(
+            {"metadata.source_file_id": source_file_id}, {"$set": fields}
+        )
+        logger.info(
+            "Updated version metadata for %s: is_latest=%s, modified=%d chunk(s) in '%s'",
+            source_file_id, is_latest, result.modified_count, collection.name,
+        )
+        return result.modified_count
+
     async def move_chunks_by_source_id(
         self,
         source_file_id: str,
@@ -354,7 +418,18 @@ class MongoEmbeddingStore(VectorStore):
         except Exception as e:
             logger.error(f"move_chunks: insert into '{to_collection}' failed for {source_file_id}: {e}", exc_info=True)
             return 0
-        result = await src.delete_many(filter_)
+        try:
+            result = await src.delete_many(filter_)
+        except Exception as e:
+            # Chunks were copied to dst but not removed from src — they exist in both
+            # collections. Search may return them from the wrong collection until the
+            # source is manually cleaned or the next status update retries the delete.
+            logger.error(
+                f"move_chunks: inserted into '{to_collection}' but delete from '{from_collection}' "
+                f"failed for {source_file_id}: {e}. Chunks exist in both collections.",
+                exc_info=True,
+            )
+            return 0
         logger.info(f"Moved {result.deleted_count} chunks for {source_file_id} from '{from_collection}' to '{to_collection}'")
         return result.deleted_count
 
@@ -614,8 +689,13 @@ class MongoEmbeddingStore(VectorStore):
     async def _build_bm25(self, collection_name: str, signature: Any):
         query, projection = text_corpus_query()
         docs = await self.db[collection_name].find(query, projection).to_list(length=None)
+        b = (
+            self.settings.BM25_B_AR
+            if collection_name == self.settings.MONGODB_COLLECTION_NAME_AR
+            else self.settings.BM25_B
+        )
         index = await asyncio.to_thread(
-            Bm25Index.build, [d.get(TEXT_FIELD) or "" for d in docs], k1=self.settings.BM25_K1, b=self.settings.BM25_B
+            Bm25Index.build, [_bm25_text(d) for d in docs], k1=self.settings.BM25_K1, b=b
         )
         self._bm25[collection_name] = snapshot = (signature, index, docs)
         return snapshot

@@ -2,8 +2,8 @@
 
 This is the seam that makes the vector database swappable. Search runs
 in-process here, on the chat pod, so every chat turn's retrieval reaches it
-directly with no RPC hop; the compute service (parsing-indexing-services-chatbot)
-holds its own copy for writes (Index, Delete) and reaches it the same way.
+directly with no RPC hop; writes (Index, Delete, version metadata) go through
+the same interface so both the HTTP API and the ingest worker share one path.
 
 The interface is deliberately small - four operations plus a connection - and
 described in terms every vector database has, so an implementation is a
@@ -12,15 +12,17 @@ translation job rather than a redesign:
     insert_data                 write embedded chunks
     similarity_search_on_query  nearest neighbours for a query vector, optionally
                                 fused with a lexical search over query_text
-    deactivate_data_by_source_id  soft-delete every chunk of one document
+    deactivate_data_by_source_id  soft-delete every chunk of one document (ingestion rollback)
+    hard_delete_by_source_id      permanently remove every chunk of one document (file deletion)
     create_vector_index         ensure the index exists (a no-op where the
                                 backend manages indexes itself, which is the
                                 case for most hosted services)
 
 A chunk is `{"textContent": str, "vectorContent": list[float], "metadata": dict}`.
-`metadata` carries at least `source_file_id`, `file_name` and `isactive`;
-deletes are soft, so anything that does not support in-place metadata updates
-needs to emulate `deactivate_data_by_source_id` with a delete-by-filter.
+`metadata` carries at least `source_file_id`, `file_name` and `isactive`.
+File deletion uses `hard_delete_by_source_id` (removes chunks permanently).
+`deactivate_data_by_source_id` is for ingestion rollback: it sets `isactive=false`
+so stale chunks stop appearing in search while new ones are being written.
 
 Embeddings are produced before this layer - by whatever EMBEDDING_TYPE selects
 (see services/embedding/embedding_factory.py), at a fixed EMBEDDING_DIMENSION (config.py;
@@ -85,6 +87,14 @@ class VectorStore(ABC):
     ) -> int:
         """Soft-deletes every chunk of one document. Returns the count affected."""
 
+    @abstractmethod
+    async def hard_delete_by_source_id(
+        self,
+        source_file_id: str,
+        collection_name: str | None = None,
+    ) -> int:
+        """Permanently removes every chunk of one document. Returns the count deleted."""
+
     async def fetch_chunks_for_version(
         self,
         source_file_id: str,
@@ -95,6 +105,19 @@ class VectorStore(ABC):
         Used to gather source text for prebaked comparison generation.
         Default no-op; override in backends that support it."""
         return []
+
+    async def update_version_metadata(
+        self,
+        source_file_id: str,
+        is_latest: bool,
+        version_no: int | None = None,
+        version_label: str | None = None,
+        document_key: str | None = None,
+        collection_name: str | None = None,
+    ) -> int:
+        """Stamps version fields onto every chunk of one document.
+        Returns the number of chunks updated. Default no-op; override in backends that support it."""
+        return 0
 
     async def move_chunks_by_source_id(
         self,
