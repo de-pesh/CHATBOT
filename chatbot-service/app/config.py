@@ -183,8 +183,9 @@ class Settings(BaseSettings):
 
     QUEUE_TYPE: Literal["redis", "celery"] = Field(
         "redis",
-        description="Queue backend. 'redis': the API consumes the queue in-process. "
-                    "'celery': the API only sends tasks; a separate worker pod consumes.",
+        description="Queue backend. "
+                    "'redis' (recommended): a separate kb-worker pod (python -m app.worker.run) consumes the queue. "
+                    "'celery': the API sends tasks as Celery tasks; requires a Celery worker app (not yet implemented).",
     )
     REDIS_URL: SecretStr = Field(..., description="Redis connection URL.")
     REDIS_PASSWORD: SecretStr | None = Field(None, description="Redis password (optional).")
@@ -254,6 +255,12 @@ class Settings(BaseSettings):
         300, gt=0,
         description="How often the ingest-recovery background task runs. 0 disables it.",
     )
+    CHATBOT_SERVICE_URL: str | None = Field(
+        None,
+        description="Internal URL of the chatbot-service HTTP API, used by the kb-worker "
+                    "to call back for in-cluster operations (e.g. terminology extraction). "
+                    "Example: http://chatbot-service:8000. Leave unset to skip those calls.",
+    )
 
     # =========================================================================
     # Vector Store (MongoDB)
@@ -305,9 +312,14 @@ class Settings(BaseSettings):
 
     # Arabic search behaviour
     ARABIC_SEARCH_MIN_HITS: int = Field(
-        2,
+        5,
         description="Minimum hits from the Arabic collection before it is considered sufficient. "
                     "Below this, the search also covers English and mixed collections.",
+    )
+    ARABIC_SEARCH_LIMIT_MULTIPLIER: float = Field(
+        1.5,
+        description="Arabic queries fetch limit * this candidates per query so more reach the "
+                    "reranker; rounded up to the nearest integer.",
     )
 
     # Search algorithm tuning
@@ -334,13 +346,19 @@ class Settings(BaseSettings):
     )
     BM25_K1: float = Field(1.5, description="Okapi BM25 term-frequency saturation constant.")
     BM25_B: float = Field(0.75, description="Okapi BM25 length-normalisation constant.")
+    BM25_B_AR: float = Field(
+        0.4,
+        description="Okapi BM25 length-normalisation for the Arabic collection. Lower than BM25_B "
+                    "because Arabic regulatory PDFs produce long page-level chunks; aggressive "
+                    "length normalisation would unfairly penalise them against short preamble chunks.",
+    )
     HYBRID_FUSION_DEPTH_MULTIPLIER: int = Field(
         4,
         description="Hybrid search fetches depth = max(limit * this, HYBRID_FUSION_DEPTH_MIN) "
                     "from each of its two ranked lists before fusing them.",
     )
     HYBRID_FUSION_DEPTH_MIN: int = Field(
-        40, description="Floor on the hybrid fusion depth."
+        60, description="Floor on the hybrid fusion depth."
     )
     HYBRID_LEXICAL_WEIGHT: float = Field(
         0.5,
@@ -351,7 +369,7 @@ class Settings(BaseSettings):
         description="Reciprocal Rank Fusion rank-damping constant: score = weight / (k + rank).",
     )
     SEARCH_RESULT_LIMIT: int = Field(
-        15, description="How many hits a Search asks the vector store for."
+        20, description="How many hits a Search asks the vector store for."
     )
     SEARCH_WARMUP_SECONDS: int = Field(
         45,
@@ -368,8 +386,6 @@ class Settings(BaseSettings):
     # Embedding
     # =========================================================================
 
-    # 'local' (sentence-transformers, needs torch) is kept for the ingestion path
-    # during transition. The chat path only supports litellm/azure/remote.
     EMBEDDING_TYPE: Literal["litellm", "azure", "remote"] = Field(
         "remote",
         description="Embedding backend. litellm | azure | remote.",
@@ -392,7 +408,7 @@ class Settings(BaseSettings):
                     "Changing the model requires changing this and reindexing.",
     )
     EMBEDDING_BATCH_SIZE: int = Field(
-        64, description="Texts per embeddings request."
+        32, description="Texts per embeddings request."
     )
     EMBEDDING_SEND_DIMENSIONS: bool = Field(
         False,
@@ -417,6 +433,50 @@ class Settings(BaseSettings):
         32,
         description="Chunks embedded per request by tools/reindex.py. "
                     "Overridable per run with --batch-size.",
+    )
+
+    # =========================================================================
+    # Ingestion: Aggregate summary chunks
+    # =========================================================================
+
+    AGGREGATE_CHUNKS_ENABLED: bool = Field(
+        True,
+        description="At ingestion time, generate synthetic inventory chunks that consolidate "
+                    "multi-page lists (Arabic article refs, numbered section sub-headings). "
+                    "These let counting questions like 'how many requirements are there?' "
+                    "be answered from a single retrieved passage. "
+                    "Set to False to disable (existing indexed files are unaffected).",
+    )
+    AGGREGATE_CHUNKS_MIN_ITEMS: int = Field(
+        3,
+        ge=2,
+        description="Minimum number of distinct items (arabic_refs or sub-headings) needed "
+                    "before an aggregate summary chunk is emitted for that group.",
+    )
+
+    # =========================================================================
+    # Ingestion: LLM document summary chunk
+    # =========================================================================
+
+    SUMMARY_CHUNK_ENABLED: bool = Field(
+        True,
+        description="After indexing, generate one LLM section-summary chunk per document section "
+                    "(grouped by section heading). Each summary is embedded and stored in the same "
+                    "vector-store collection so it co-retrieves with the section's regular chunks. "
+                    "Requires CHATBOT_SERVICE_URL so the worker can POST to "
+                    "/internal/summary/generate/{file_id}. Set to False to disable.",
+    )
+    SUMMARY_SECTION_MAX_CHARS: int = Field(
+        12_000,
+        ge=500,
+        description="Maximum characters of concatenated chunk text fed to the LLM per section. "
+                    "Sections longer than this are truncated before the prompt is sent.",
+    )
+    SUMMARY_SECTION_MIN_CHUNKS: int = Field(
+        2,
+        ge=1,
+        description="Minimum number of chunks a section must have before a summary is generated. "
+                    "Single-chunk sections are skipped — the chunk already IS the full content.",
     )
 
     # =========================================================================
@@ -536,9 +596,6 @@ class Settings(BaseSettings):
     LLM_DESCRIBE_MODEL: str | None = Field(
         None, description="Overrides LLM_HELPER_MODEL for writing KB catalog descriptions."
     )
-    LLM_GROUNDING_MODEL: str | None = Field(
-        None, description="Overrides LLM_HELPER_MODEL for the grounding check."
-    )
     LLM_AUX_REASONING_EFFORT: str | None = Field(
         None,
         description="Reasoning effort for the helper model (rewrite/rerank/translate). "
@@ -626,7 +683,7 @@ class Settings(BaseSettings):
         10, description="Passages kept after reranking and given to the answer model."
     )
     RERANK_MAX_CANDIDATES: int = Field(
-        20, description="Max passages sent to the rerank call."
+        35, description="Max passages sent to the rerank call."
     )
     RERANK_COMPARE_MIN_PER_VERSION: int = Field(
         2, ge=1,
@@ -634,7 +691,7 @@ class Settings(BaseSettings):
                     "must reach the reranker and the final context.",
     )
     RERANK_PASSAGE_CHARS: int = Field(
-        1000, description="Characters of each passage shown to the rerank call."
+        1500, description="Characters of each passage shown to the rerank call."
     )
     RERANK_ID_CHARS: int = Field(
         8, description="Characters of a chunk id written back by the rerank model (RERANK_SHORT_IDS)."
@@ -718,19 +775,6 @@ class Settings(BaseSettings):
     )
 
     # =========================================================================
-    # Chat: Grounding Check
-    # =========================================================================
-
-    GROUNDING_CHECK_ENABLED: bool = Field(
-        True,
-        description="After an answer is sent, check that each citation is supported by what it cites. "
-                    "Falls back to a local lexical check if the LLM call fails.",
-    )
-    GROUNDING_PASSAGE_CHARS: int = Field(
-        800, description="Characters of each cited passage shown to the grounding check."
-    )
-
-    # =========================================================================
     # Chat: Query Rewrite and Expansion
     # =========================================================================
 
@@ -759,7 +803,7 @@ class Settings(BaseSettings):
                     "('first…', 'second…') to bias vector search toward each section.",
     )
     LIST_EXPANSION_MAX_EXTRAS: int = Field(
-        4, description="How many ordinal sub-queries to inject for a list query."
+        9, description="How many ordinal sub-queries to inject for a list query (covers up to 9 steps/stages)."
     )
 
     # =========================================================================

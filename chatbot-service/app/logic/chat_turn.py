@@ -166,11 +166,11 @@ _LIST_INDICATORS_AR = frozenset({
     "ضابط", "ضوابط", "إجراء", "إجراءات", "آلية", "آليات",
     "مرتكز", "مرتكزات", "شرط", "شروط",
 })
-_ORDINALS_EN = ("first", "second", "third", "fourth", "fifth", "sixth")
+_ORDINALS_EN = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
 # Feminine ordinals (مرحلة، خطوة، ركيزة، …)
-_ORDINALS_AR = ("الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة")
+_ORDINALS_AR = ("الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة", "السابعة", "الثامنة", "التاسعة")
 # Masculine ordinals (بند، محور، ركن، مستوى، معيار، …)
-_ORDINALS_AR_MASC = ("الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس")
+_ORDINALS_AR_MASC = ("الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع")
 
 # Phrases that signal a counting / full-enumeration request.
 # These do NOT trigger ordinal expansion (no list structure to bias toward),
