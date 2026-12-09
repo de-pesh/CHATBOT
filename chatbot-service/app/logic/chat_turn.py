@@ -220,7 +220,13 @@ def _is_mostly_latin(text: str) -> bool:
 def is_list_query(query_text: str) -> bool:
     """True when the query asks for a set of enumerable items (stages, steps, types, etc.)."""
     lower_words = set(query_text.lower().split())
-    return bool(lower_words & _LIST_INDICATORS_EN) or bool(set(query_text.split()) & _LIST_INDICATORS_AR)
+    if lower_words & _LIST_INDICATORS_EN:
+        return True
+    words = set(query_text.split())
+    # Arabic attaches the definite article (ال) as a prefix: "خطوات" → "الخطوات".
+    # Strip it before matching so definite-form list words are detected.
+    stripped = {w[2:] if w.startswith("ال") else w for w in words}
+    return bool((words | stripped) & _LIST_INDICATORS_AR)
 
 
 def expand_for_list(questions: list[str], standalone: str, max_extras: int, arabic: bool = False) -> list[str]:
