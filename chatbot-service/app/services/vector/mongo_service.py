@@ -458,9 +458,9 @@ class MongoEmbeddingStore(VectorStore):
     async def deactivate_comparison_chunks(
         self, synthetic_source_id: str, collection_name: str | None = None,
     ) -> int:
-        """Soft-deletes comparison chunks stored under a synthetic source_file_id.
-        Used to replace stale comparison chunks when force-regenerating."""
-        return await self.deactivate_data_by_source_id(synthetic_source_id, collection_name)
+        """Hard-deletes stale comparison chunks when force-regenerating so they
+        do not accumulate in MongoDB across repeated regenerations."""
+        return await self.hard_delete_by_source_id(synthetic_source_id, collection_name)
 
     async def comparison_chunks_exist(
         self, synthetic_source_id: str, collection_name: str | None = None,

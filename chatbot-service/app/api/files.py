@@ -406,19 +406,31 @@ async def update_file_status(
         disabled_col = disabled_collection_name_for(lang, settings)
         from_col = disabled_col if is_active else active_col
         to_col = active_col if is_active else disabled_col
-        try:
-            store = await search.store()
-            chunks_moved = await store.move_chunks_by_source_id(vector_store_file_id, from_col, to_col)
-        except Exception:
-            logger.warning(f"Could not move chunks for file {file_id} ({vector_store_file_id}) in MongoDB.")
+        store = await search.store()
+        chunks_moved = await store.move_chunks_by_source_id(vector_store_file_id, from_col, to_col)
 
     try:
         await db_service.call_procedure(
             StoredProcedures.UPDATE_FILE_STATUS,
             [file_id, is_active, current_user.email],
         )
-    except Exception:
-        logger.warning(f"Could not update status for file {file_id} in DB.")
+    except Exception as e:
+        # SQL update failed after MongoDB move succeeded — attempt to reverse the
+        # move so the two stores stay consistent, then surface the error.
+        if vector_store_file_id:
+            try:
+                store = await search.store()
+                await store.move_chunks_by_source_id(vector_store_file_id, to_col, from_col)
+            except Exception:
+                logger.error(
+                    "MongoDB/SQL divergence: chunks for file %s were moved to '%s' "
+                    "but SQL update failed and rollback move also failed. Manual repair needed.",
+                    file_id, to_col, exc_info=True,
+                )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Could not update status for file {file_id} in database.",
+        ) from e
 
     # Re-elect the latest version among the remaining active chunks so that
     # disabling the latest version promotes the previous one (is_latest=True),
