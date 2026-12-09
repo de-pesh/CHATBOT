@@ -152,7 +152,10 @@ def _extract_page(page) -> list[str]:
     if not words and not found_tables:
         # Last resort: plain extract_text (no heading detection, no table order)
         text = page.extract_text()
-        return [text.strip()] if text and text.strip() else []
+        if text and text.strip():
+            text = unicodedata.normalize("NFC", text)
+            return [text.strip()]
+        return []
 
     body_size = _body_font_size(words)
 
@@ -243,7 +246,7 @@ async def extract_pdf(raw: bytes, vision, suffix: str) -> str:
                     page_parts = []
                     text = page.extract_text()
                     if text and text.strip():
-                        page_parts = [text.strip()]
+                        page_parts = [unicodedata.normalize("NFC", text).strip()]
                 if page_parts:
                     parts.append(f"# Page {i}\n\n" + "\n\n".join(page_parts))
 
