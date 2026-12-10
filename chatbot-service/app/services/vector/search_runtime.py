@@ -1,12 +1,9 @@
 """The runtime `Search` needs, built once at startup (app/lifespan_manager.py) and
-shared by every chat turn - see app/controllers/chat_context.fetch_context, the one
-caller.
+shared by every chat turn via app/controllers/chat_context.fetch_context.
 
 Trimmed to what Search alone needs: an embedding client and a lazily-connected
-vector store, shared rather than reconnected per call. Moving Search in-process
-(no RPC hop) is what keeps a chat turn's retrieval step off the network entirely -
-parsing-indexing-services-chatbot keeps ingestion (Index, Delete, ParseFile), reached
-over REST since none of it sits on the chat path.
+vector store, shared rather than reconnected per call. Search runs in-process
+in the chatbot-service pod; ingestion runs in the kb-worker pod via the same image.
 """
 import asyncio
 import logging
@@ -37,8 +34,8 @@ class SearchRuntime:
     _store: VectorStore | None = field(default=None, init=False, repr=False)
     _store_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
     # When a real search last started. The warm-up only fires after a quiet spell,
-    # and does not count as activity itself - see chat_context.fetch_context, which
-    # sets this, and keep_search_warm below, which reads it.
+    # and does not count as activity itself - set by fetch_context (chat_context.py),
+    # read by keep_search_warm below.
     last_search_at: float = field(default_factory=time.monotonic, init=False)
 
     async def store(self) -> VectorStore:
@@ -81,7 +78,7 @@ class SearchRuntime:
 def create_search_runtime(settings: Settings) -> SearchRuntime:
     """Builds the embedding client and checks its output dimension now rather than on
     the first question. The vector store itself connects lazily on first search
-    (SearchRuntime.store) - same as the old compute-service Services.search_store."""
+    (SearchRuntime.store) - lazy so a MongoDB blip at boot does not block startup."""
     embedding = create_embedding_service(settings)
     verify_embedding_dimension(embedding, settings.EMBEDDING_DIMENSION)
     return SearchRuntime(settings=settings, embedding=embedding)

@@ -58,31 +58,35 @@ function Apply-Manifest($file) {
     (Get-Content $file -Raw) -replace '<TAG>', $Tag | oc apply -n $Namespace -f -
 }
 
-# Skip the PVC when STORAGE_TYPE=quay (no shared volume needed).
+# Skip the PVC when STORAGE_TYPE != local, or when it already exists (can't resize).
 $configmapContent = Get-Content "02-configmap.yaml" -Raw
-if ($configmapContent -match 'STORAGE_TYPE:\s*"local"') {
-    Apply-Manifest "03-pvc.yaml"
-} else {
+if (-not ($configmapContent -match 'STORAGE_TYPE:\s*"local"')) {
     Write-Host "--> skipping 03-pvc.yaml (STORAGE_TYPE != local)"
+} else {
+    $pvcExists = (oc get pvc chatbot-file-store -n $Namespace 2>$null) -ne $null
+    if ($pvcExists) {
+        Write-Host "--> skipping 03-pvc.yaml (PVC already exists - cannot resize an existing claim)"
+    } else {
+        Apply-Manifest "03-pvc.yaml"
+    }
 }
 foreach ($f in @(
     "01-secrets.yaml", "02-configmap.yaml", "07-services.yaml",
-    "05-deployment-parsing-indexing-service.yaml",
+    "04-deployment-chatbot-service.yaml",
     "05b-deployment-kb-worker.yaml",
-    "04-deployment-main-service.yaml",
     "08-routes.yaml", "11-networkpolicy.yaml"
 )) { Apply-Manifest $f }
 
 # Restart already-running pods so they pick up a changed ConfigMap/Secret on a re-deploy with the same tag.
-foreach ($d in @("parsing-indexing-service","kb-worker","main-service")) {
+foreach ($d in @("chatbot-service","kb-worker")) {
     oc rollout restart deploy/$d -n $Namespace 2>$null | Out-Null
 }
-foreach ($d in @("parsing-indexing-service","kb-worker","main-service")) {
+foreach ($d in @("chatbot-service","kb-worker")) {
     Write-Host "--> waiting for $d"
     oc rollout status deploy/$d -n $Namespace --timeout=900s
 }
 
-$API = oc get route main-service -n $Namespace -o jsonpath='{.spec.host}'
+$API = oc get route chatbot-service -n $Namespace -o jsonpath='{.spec.host}'
 $UI  = oc get route frontend     -n $Namespace -o jsonpath='{.spec.host}'
 
 Write-Host @"
@@ -92,15 +96,14 @@ Deployed.
   API  : https://$API/docs
 
 One-time steps (DISABLE_AUTH is False, so sign-in needs accounts):
-  oc exec -n $Namespace deploy/main-service -- python scripts/create_superuser.py --email admin@example.com --first-name Admin --last-name User --password '<choose>' --role admin
-  oc exec -n $Namespace deploy/main-service -- python scripts/create_superuser.py --email alice@example.com --first-name Alice --last-name A --password '<choose>' --role user
-  oc exec -n $Namespace deploy/main-service -- python scripts/create_superuser.py --email bob@example.com --first-name Bob --last-name B --password '<choose>' --role user
+  oc exec -n $Namespace deploy/chatbot-service -- python scripts/create_superuser.py --email admin@example.com --first-name Admin --last-name User --password '<choose>' --role admin
+  oc exec -n $Namespace deploy/chatbot-service -- python scripts/create_superuser.py --email alice@example.com --first-name Alice --last-name A --password '<choose>' --role user
+  oc exec -n $Namespace deploy/chatbot-service -- python scripts/create_superuser.py --email bob@example.com --first-name Bob --last-name B --password '<choose>' --role user
 
   # only if this database already held documents before version tracking was added:
-  oc exec -n $Namespace deploy/main-service -- python scripts/maintenance.py versions-sync
-  oc exec -n $Namespace deploy/main-service -- python scripts/maintenance.py backfill-hashes
+  oc exec -n $Namespace deploy/chatbot-service -- python scripts/maintenance.py versions-sync
+  oc exec -n $Namespace deploy/chatbot-service -- python scripts/maintenance.py backfill-hashes
 
-Logs:  oc logs -f -n $Namespace deploy/main-service
-       oc logs -f -n $Namespace deploy/parsing-indexing-service
+Logs:  oc logs -f -n $Namespace deploy/chatbot-service
        oc logs -f -n $Namespace deploy/kb-worker
 "@

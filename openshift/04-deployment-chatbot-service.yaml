@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chatbot-service
+  labels:
+    app: chatbot-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chatbot-service
+  template:
+    metadata:
+      labels:
+        app: chatbot-service
+    spec:
+      # Drop all Linux capabilities and run as non-root — required by OpenShift's
+      # restricted-v2 SCC (default on OCP 4.11+). The Dockerfile already builds with
+      # UID 1001 and chmod -R g=u so an arbitrary UID in group 0 can still write files.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # LiteLLM proxy hostname — cluster CoreDNS does not resolve govai.ae.
+      # If the IP changes: update hostAliases in 04 and 05b deployment YAMLs and re-apply.
+      hostAliases:
+        - ip: "10.231.255.253"
+          hostnames:
+            - "llmapi.govai.ae"
+      imagePullSecrets:
+        - name: quay-pull-secret
+      containers:
+        - name: chatbot-service
+          image: quay-quay-registry.apps.dda-desc-az1-01.desccii.local/dda-desc/chatbot-service:<TAG>
+          ports:
+            - containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # The dedicated kb-worker Deployment handles ingestion; disable the in-process
+            # worker here to prevent both pods from consuming the same Redis queue.
+            - name: KB_WORKER_ENABLED
+              value: "False"
+          envFrom:
+            - configMapRef:
+                name: main-service-config
+            - secretRef:
+                name: main-service-secrets
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          volumeMounts:
+            - name: filestore
+              mountPath: /mnt/filestore
+      volumes:
+        - name: filestore
+          persistentVolumeClaim:
+            claimName: chatbot-file-store

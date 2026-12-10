@@ -1,7 +1,6 @@
-# The kb-worker pod: Celery ingest worker. Runs as its own Deployment (separate
-# from the parsing-indexing-service API pod in 05-deployment-parsing-indexing-service.yaml)
-# so it can be scaled, restarted, or temporarily stopped without taking down the
-# HTTP API. Uses the same image and config as parsing-indexing-service.
+# The kb-worker pod: ingest worker. Runs as its own Deployment so it can be
+# scaled, restarted, or temporarily stopped without taking down the HTTP API.
+# Uses the same image as chatbot-service (04-deployment-chatbot-service.yaml).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,8 +17,13 @@ spec:
       labels:
         app: kb-worker
     spec:
-      # LiteLLM proxy hostname - cluster CoreDNS does not resolve govai.ae.
-      # If the IP changes: update hostAliases in 04/05/05b deployment YAMLs and re-apply.
+      # Drop all Linux capabilities and run as non-root (same as chatbot-service).
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # LiteLLM proxy hostname — cluster CoreDNS does not resolve govai.ae.
+      # If the IP changes: update hostAliases in 04 and 05b deployment YAMLs and re-apply.
       hostAliases:
         - ip: "10.231.255.253"
           hostnames:
@@ -28,33 +32,30 @@ spec:
         - name: quay-pull-secret
       containers:
         - name: kb-worker
-          image: quay-quay-registry.apps.dda-desc-az1-01.desccii.local/dda-desc/chatbot-parsing-indexing-service:<TAG>
-          command: ["celery", "-A", "app.celery_app", "worker"]
+          image: quay-quay-registry.apps.dda-desc-az1-01.desccii.local/dda-desc/chatbot-service:<TAG>
+          command: ["python", "-m", "app.worker.run"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          env:
+            # Explicit: this pod IS the ingest worker.
+            - name: KB_WORKER_ENABLED
+              value: "True"
           envFrom:
             - configMapRef:
-                name: indexing-rpc-server-config
+                name: main-service-config
             - secretRef:
-                name: indexing-rpc-server-secrets
-          # No HTTP port - probe the worker directly.
-          livenessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - celery -A app.celery_app inspect ping --timeout 15 -d "celery@$HOSTNAME"
-            initialDelaySeconds: 60
-            periodSeconds: 60
-            timeoutSeconds: 30
-            failureThreshold: 3
-          # The worker mostly waits on the embedding endpoint and Mongo; no
-          # torch/model in memory (EMBEDDING_MODE=remote build).
+                name: main-service-secrets
+          # No HTTP port — worker health is confirmed by the absence of restarts.
           resources:
             requests:
               cpu: "250m"
-              memory: "512Mi"
+              memory: "768Mi"
             limits:
-              cpu: "1"
-              memory: "1Gi"
+              cpu: "2"
+              memory: "3Gi"
           volumeMounts:
             - name: filestore
               mountPath: /mnt/filestore
@@ -62,4 +63,3 @@ spec:
         - name: filestore
           persistentVolumeClaim:
             claimName: chatbot-file-store
-

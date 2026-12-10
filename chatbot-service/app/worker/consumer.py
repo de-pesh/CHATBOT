@@ -30,7 +30,7 @@ def _bg(task: asyncio.Task) -> asyncio.Task:
 
 from fastapi import HTTPException, status
 
-from app.config import Settings
+from app.config import Settings, collection_name_for, disabled_collection_name_for
 from app.controllers.file_controller import FileController
 from app.controllers.version_controller import sync_document
 from app.ingestion.job import ingest_file
@@ -89,16 +89,32 @@ async def _discard_chunks(
     vector_store: VectorStore,
     ids: list[str],
     collection_name: str,
+    settings: Settings | None = None,
 ) -> None:
+    # Scan all 6 collections when settings is provided so stale chunks are found
+    # even if the file's language changed between ingest runs (e.g. en → ar reindex).
+    # Falls back to the single target_collection when settings is unavailable.
+    if settings is not None:
+        all_cols = [
+            col
+            for _l in ("en", "ar", "mixed")
+            for col in (collection_name_for(_l, settings), disabled_collection_name_for(_l, settings))
+        ]
+    else:
+        all_cols = [collection_name]
     for vsid in ids:
-        try:
-            await vector_store.hard_delete_by_source_id(
-                source_file_id=vsid,
-                collection_name=collection_name,
-            )
-            logger.info("Removed superseded KB document %s.", vsid)
-        except Exception:
-            logger.warning("Could not remove KB document %s; chunks are orphaned.", vsid, exc_info=True)
+        deleted = 0
+        for col in all_cols:
+            try:
+                deleted += await vector_store.hard_delete_by_source_id(
+                    source_file_id=vsid, collection_name=col,
+                )
+            except Exception:
+                logger.warning("Could not remove KB document %s from '%s'; chunks may be orphaned.", vsid, col, exc_info=True)
+        if deleted:
+            logger.info("Removed superseded KB document %s (%d chunk(s) across all collections).", vsid, deleted)
+        else:
+            logger.debug("No stale chunks found for superseded KB document %s.", vsid)
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +203,7 @@ async def add_file_handler(
         finally:
             stale = stale_chunk_sets(seen_ids, indexed_id, recorded)
             if stale:
-                await asyncio.shield(_discard_chunks(vector_store, stale, target_collection))
+                await asyncio.shield(_discard_chunks(vector_store, stale, target_collection, settings=settings))
 
         if not recorded:
             return
@@ -211,6 +227,14 @@ async def add_file_handler(
         # Generate a dense inventory summary chunk for every document.
         if settings.SUMMARY_CHUNK_ENABLED:
             _bg(asyncio.create_task(_trigger_summary_generate(settings, file_id, lang=lang, vector_store_file_id=indexed_id)))
+
+        # Auto-generate a prebaked comparison chunk whenever a new version is uploaded.
+        # The comparison controller silently skips documents with only one version,
+        # so firing this unconditionally is safe.
+        if settings.COMPARISON_ENABLED:
+            doc_key = payload.get("document_key")
+            if doc_key:
+                _bg(asyncio.create_task(_trigger_comparison_generate(settings, doc_key)))
 
         await record_audit(
             db_service, actor=user_id or "system", action="ingest",
@@ -287,6 +311,32 @@ async def _trigger_terminology_extract(
             await client.post(url, headers=headers)
     except Exception:
         logger.warning("Could not trigger terminology extraction for file %s.", file_id, exc_info=True)
+
+
+async def _trigger_comparison_generate(settings: Settings, document_key: str) -> None:
+    """Best-effort: generate a prebaked comparison chunk after a new version is indexed.
+
+    The comparison controller raises ValueError when fewer than 2 versions exist,
+    so firing this for every upload (not just re-uploads) is safe — it's a no-op
+    for first-time uploads.  Uses force=False so an existing comparison is not
+    regenerated unless the caller explicitly requests it via the admin API.
+    """
+    main_url = (settings.CHATBOT_SERVICE_URL or "").rstrip("/")
+    if not main_url:
+        return
+    try:
+        import httpx
+        url = f"{main_url}/admin/documents/{document_key}/generate-comparison"
+        secret = getattr(settings, "INTERNAL_API_SECRET", None)
+        headers = {"x-internal-token": secret.get_secret_value()} if secret else {}
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(url, headers=headers)
+            if resp.status_code == 200:
+                logger.info("Comparison chunk generated for '%s'.", document_key)
+            else:
+                logger.warning("Comparison generation for '%s' returned HTTP %d.", document_key, resp.status_code)
+    except Exception:
+        logger.warning("Could not trigger comparison generation for document '%s'.", document_key, exc_info=True)
 
 
 # ---------------------------------------------------------------------------

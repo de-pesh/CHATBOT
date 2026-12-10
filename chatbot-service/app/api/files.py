@@ -466,12 +466,10 @@ async def update_file_status(
     # Re-elect the latest version among the remaining active chunks so that
     # disabling the latest version promotes the previous one (is_latest=True),
     # and re-enabling a version restores its correct is_latest state.
+    # No collection_name: sync_document stamps all language collections to handle
+    # cases where chunks live in a different collection than document_language in SQL.
     if file_record.document_key:
-        lang = (file_record.document_language or DocumentLanguage.EN).value
-        await sync_quietly(
-            db_service, settings, file_record.document_key,
-            collection_name=collection_name_for(lang, settings),
-        )
+        await sync_quietly(db_service, settings, file_record.document_key)
 
     if catalog is not None:
         await catalog.refresh()

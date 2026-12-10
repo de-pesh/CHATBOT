@@ -4,12 +4,9 @@
 # volumeMounts/volumes sections from 04/05/05b deployment YAMLs. See the
 # switch instructions in 02-configmap.yaml.
 #
-# Must be ReadWriteMany: main-service and indexing-rpc-server both mount it,
-# and only paths cross the REST boundary between them - main-service writes
-# the upload, the compute service reads it back, parses it, writes the
-# extracted text, and main-service indexes that path. An RWO volume binds to
-# one node and the second pod either fails to mount or silently sees a
-# different (empty) volume.
+# Must be ReadWriteMany: chatbot-service and kb-worker both mount it.
+# An RWO volume binds to one node and the second pod either fails to mount
+# or silently sees a different (empty) volume.
 #
 # Ask your cluster admin which StorageClass supports RWX (commonly a CephFS
 # or NFS-backed one - "ocs-storagecluster-cephfs" on OpenShift Data
@@ -25,5 +22,5 @@ spec:
     - ReadWriteMany
   resources:
     requests:
-      storage: 20Gi
+      storage: 50Gi
   storageClassName: nfs-csi-ocp

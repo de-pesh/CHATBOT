@@ -3,11 +3,9 @@
 Adding a backend is a class implementing `EmbeddingService` plus a branch
 here; see that module for the contract.
 
-EMBEDDING_TYPE=local (sentence-transformers, needing torch) is intentionally
-not supported here: this runs in the chat pod, which stays free of that
-weight on purpose (see parsing-indexing-services-chatbot, where indexing-time
-embedding still supports it). If a deployment needs local embeddings for
-search, that is a deliberate decision to revisit, not a silent gap.
+EMBEDDING_TYPE=local (sentence-transformers, needing torch) is not wired in
+here. Install requirements-local-embeddings.txt and add a LocalEmbeddingService
+branch if the deployment needs on-device embeddings.
 """
 import logging
 from typing import Any

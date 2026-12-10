@@ -11,11 +11,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-router-to-main-service
+  name: allow-router-to-chatbot-service
 spec:
   podSelector:
     matchLabels:
-      app: main-service
+      app: chatbot-service
   policyTypes:
     - Ingress
   ingress:
@@ -48,30 +48,11 @@ spec:
           port: 8080
 
 ---
+# chatbot-service handles ingestion directly — allow it to reach Tika.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-main-service-to-parsing-indexing-service
-spec:
-  podSelector:
-    matchLabels:
-      app: parsing-indexing-service
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: main-service
-      ports:
-        - protocol: TCP
-          port: 8001
-
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-parsing-indexing-service-to-tika
+  name: allow-chatbot-service-to-tika
 spec:
   podSelector:
     matchLabels:
@@ -82,7 +63,10 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              app: parsing-indexing-service
+              app: chatbot-service
+        - podSelector:
+            matchLabels:
+              app: kb-worker
       ports:
         - protocol: TCP
           port: 9998
@@ -91,67 +75,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-main-service-egress
+  name: allow-chatbot-service-egress
 spec:
   podSelector:
     matchLabels:
-      app: main-service
-  policyTypes:
-    - Egress
-  egress:
-    - to:
-        - namespaceSelector: {}
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - ipBlock:
-            cidr: 10.228.146.2/32
-      ports:
-        - protocol: TCP
-          port: 1444
-    - to:
-        - ipBlock:
-            cidr: 10.228.146.4/32
-      ports:
-        - protocol: TCP
-          port: 6379
-    - to:
-        - ipBlock:
-            cidr: 10.228.146.3/32
-      ports:
-        - protocol: TCP
-          port: 27018
-    - to:
-        - ipBlock:
-            cidr: 10.231.255.253/32
-      ports:
-        - protocol: TCP
-          port: 443
-    - to:
-        - ipBlock:
-            cidr: 10.228.146.68/32
-      ports:
-        - protocol: TCP
-          port: 443
-    - to:
-        - ipBlock:
-            cidr: 10.62.145.101/32
-      ports:
-        - protocol: TCP
-          port: 443
-
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-parsing-indexing-service-egress
-spec:
-  podSelector:
-    matchLabels:
-      app: parsing-indexing-service
+      app: chatbot-service
   policyTypes:
     - Egress
   egress:
@@ -226,6 +154,13 @@ spec:
         - protocol: TCP
           port: 53
     - to:
+        - podSelector:
+            matchLabels:
+              app: tika
+      ports:
+        - protocol: TCP
+          port: 9998
+    - to:
         - ipBlock:
             cidr: 10.228.146.2/32
       ports:
@@ -264,7 +199,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: main-service
+              app: chatbot-service
       ports:
         - protocol: TCP
           port: 8000
@@ -273,11 +208,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-kb-worker-to-main-service
+  name: allow-kb-worker-to-chatbot-service
 spec:
   podSelector:
     matchLabels:
-      app: main-service
+      app: chatbot-service
   policyTypes:
     - Ingress
   ingress:

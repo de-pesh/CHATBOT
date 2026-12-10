@@ -369,7 +369,7 @@ class Settings(BaseSettings):
         description="Reciprocal Rank Fusion rank-damping constant: score = weight / (k + rank).",
     )
     SEARCH_RESULT_LIMIT: int = Field(
-        20, description="How many hits a Search asks the vector store for."
+        35, description="How many hits a Search asks the vector store for."
     )
     SEARCH_WARMUP_SECONDS: int = Field(
         45,
@@ -467,10 +467,12 @@ class Settings(BaseSettings):
                     "/internal/summary/generate/{file_id}. Set to False to disable.",
     )
     SUMMARY_SECTION_MAX_CHARS: int = Field(
-        12_000,
+        24_000,
         ge=500,
         description="Maximum characters of concatenated chunk text fed to the LLM per section. "
-                    "Sections longer than this are truncated before the prompt is sent.",
+                    "Sections longer than this are truncated before the prompt is sent. "
+                    "Raised from 12 000 to cover long regulatory sections (e.g. a 4-stage lifecycle "
+                    "methodology) where the later stages were being cut before the summary was written.",
     )
     SUMMARY_SECTION_MIN_CHUNKS: int = Field(
         2,
@@ -679,11 +681,27 @@ class Settings(BaseSettings):
     # Chat: Retrieval and Rerank
     # =========================================================================
 
+    NEIGHBOUR_CHUNKS: int = Field(
+        5,
+        ge=0,
+        description="After retrieval, fetch up to this many successor chunks (by chunk_index) "
+                    "for each hit, within the same document. Pulls in content that follows a "
+                    "retrieved chunk but ranked too low to be retrieved on its own — the main "
+                    "failure mode when a topic spans many pages. 0 disables expansion.",
+    )
     RERANK_TOP_K: int = Field(
-        10, description="Passages kept after reranking and given to the answer model."
+        18, description="Passages kept after reranking and given to the answer model."
+    )
+    RERANK_SUMMARY_PINS: int = Field(
+        2,
+        ge=0,
+        description="Number of section_summary chunks guaranteed to reach the LLM reranker, "
+                    "regardless of their retrieval score. Prevents a summary that covers all "
+                    "lifecycle stages from being cut by the RERANK_MAX_CANDIDATES cap before "
+                    "the reranker ever sees it. 0 disables pinning.",
     )
     RERANK_MAX_CANDIDATES: int = Field(
-        35, description="Max passages sent to the rerank call."
+        120, description="Max passages sent to the rerank call."
     )
     RERANK_COMPARE_MIN_PER_VERSION: int = Field(
         2, ge=1,
@@ -691,7 +709,7 @@ class Settings(BaseSettings):
                     "must reach the reranker and the final context.",
     )
     RERANK_PASSAGE_CHARS: int = Field(
-        1500, description="Characters of each passage shown to the rerank call."
+        2500, description="Characters of each passage shown to the rerank call."
     )
     RERANK_ID_CHARS: int = Field(
         8, description="Characters of a chunk id written back by the rerank model (RERANK_SHORT_IDS)."
@@ -804,6 +822,13 @@ class Settings(BaseSettings):
     )
     LIST_EXPANSION_MAX_EXTRAS: int = Field(
         9, description="How many ordinal sub-queries to inject for a list query (covers up to 9 steps/stages)."
+    )
+    CROSS_LINGUAL_SEARCH_ENABLED: bool = Field(
+        True,
+        description="When True, non-Arabic queries also search the Arabic collection. "
+                    "The multilingual embedding model (text-embedding-3-large) bridges languages, "
+                    "so English queries can still retrieve relevant Arabic content. "
+                    "Needed when users ask in English about documents that are stored in the Arabic collection.",
     )
 
     # =========================================================================

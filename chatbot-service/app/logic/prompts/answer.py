@@ -109,7 +109,11 @@ def fetch_final_prompt(all_results, question, catalog_names="", standalone_quest
         "9. Never copy or reproduce large sections of a document or its full text. Offer to answer a specific question instead.\n"
         "10. If two sources in the context disagree on a fact, show both answers with their source citations. Never silently pick one.\n"
         "11. Never answer a question about a topic, article, or section that does not appear in the context. Say it was not found; do not invent an answer.\n"
-        "12. Never merge, combine, or aggregate lists, counts, or enumerations across passages from DIFFERENT source documents. "
+        "12. Never re-derive, recalculate, or paraphrase mathematical formulas, scoring matrices, or lookup tables found in the context. "
+        "Copy every formula, table row, and matrix cell EXACTLY as it appears in the retrieved passage — character for character, number for number. "
+        "Never swap rows or columns, never reorder the operands of a formula, and never move a term (such as '+1') from one side of an operator to another. "
+        "If a table or formula is not in any retrieved passage, say it was not found.\n"
+        "13. Never merge, combine, or aggregate lists, counts, or enumerations across passages from DIFFERENT source documents. "
         "Each passage is a separate excerpt and may describe the same concept independently. "
         "If passage [1] and passage [2] are from different files and each lists 3 items, report them separately with their citations — never add them together. "
         "Exception: if two passages are from the SAME file AND their page numbers are consecutive (e.g. Page 3 and Page 4), "
@@ -155,7 +159,10 @@ def fetch_final_prompt(all_results, question, catalog_names="", standalone_quest
             "regulatory content, even if you believe it is correct for this framework. "
             "If the retrieved passages contain only PART of an article's text (e.g. the article heading "
             "but not all its sub-clauses), answer only from what is present and explicitly note that "
-            "the full text of that article was not fully retrieved."
+            "the full text of that article was not fully retrieved. "
+            "Copy every Arabic numeric expression, range, min-max phrase, and measurement EXACTLY as it "
+            "appears in the passage — including words like 'الأدنى' (minimum) and 'الأقصى' (maximum). "
+            "Never omit, reorder, or substitute any word in a numeric or quantitative phrase."
             + (f"\n{glossary_block}" if glossary_block else "")
         )
     else:

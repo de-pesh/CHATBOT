@@ -4,11 +4,11 @@
 Configuration is one file, `.env` in the repo root: copy `.env.sample` to
 `.env` and edit it. Then:
 
-    python local.py install     a .venv per service + pip install -r requirements.txt (+ embedding model)
+    python local.py install     one .venv for chatbot-service + pip install -r requirements.txt
     python local.py check       is everything named in .env reachable?
     python local.py db          create the database and apply the schema now (optional:
-                                main-service does it itself when it starts)
-    python local.py run         start main-service (:8000) and the compute service (:8001)
+                                chatbot-service does it itself when it starts)
+    python local.py run         start chatbot-service (:8000) and the kb-worker
     python local.py ui          start the web UI dev server (:3006)
 
 Standard library only, so it runs before anything is installed.
@@ -24,14 +24,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
-MAIN = ROOT / "main-service-chatbot"
-COMPUTE = ROOT / "parsing-indexing-service"
+SERVICE = ROOT / "chatbot-service"
 UI = ROOT / "FE"
 ENV_FILE = ROOT / ".env"
-MODEL_DIR = COMPUTE / "hf_models" / "gte-multilingual-base"
+MODEL_DIR = SERVICE / "hf_models" / "gte-multilingual-base"
 
 MAIN_PORT = 8000
-COMPUTE_PORT = 8001
 
 
 # ---------------------------------------------------------------- .env ------
@@ -80,8 +78,7 @@ def venv_dir(service: Path) -> Path:
 
 
 def venv_python(service: Path) -> str:
-    """The interpreter of the service's venv. Running it directly means
-    stopping a service stops the actual process, and nothing has to be activated."""
+    """The interpreter of the service's venv."""
     root = venv_dir(service)
     exe = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not exe.exists():
@@ -105,26 +102,22 @@ def cmd_install(args) -> None:
     env = load_env()
     local_embeddings = env.get("EMBEDDING_TYPE", "remote").lower() == "local"
 
-    # The requirements files are generated from each service's poetry.lock, so
-    # this installs the same versions as the Docker and OpenShift images.
-    for service, files in (
-        (MAIN, ["requirements.txt"]),
-        (COMPUTE, ["requirements.txt"] + (["requirements-local-embeddings.txt"] if local_embeddings else [])),
-    ):
-        python = ensure_venv(service)
-        run([python, "-m", "pip", "install", "--quiet", "--upgrade", "pip"], service)
-        run([python, "-m", "pip", "install", *[arg for f in files for arg in ("-r", f)]], service)
+    python = ensure_venv(SERVICE)
+    run([python, "-m", "pip", "install", "--quiet", "--upgrade", "pip"], SERVICE)
+
+    req_files = ["requirements.txt"]
+    if local_embeddings:
+        req_files.append("requirements-local-embeddings.txt")
+    run([python, "-m", "pip", "install", *[arg for f in req_files for arg in ("-r", f)]], SERVICE)
 
     if local_embeddings and not MODEL_DIR.exists():
         print("\nDownloading the embedding model (~600 MB, once) ...")
         code = (
             "from huggingface_hub import snapshot_download as d; "
             f"d('Alibaba-NLP/gte-multilingual-base', local_dir=r'{MODEL_DIR}'); "
-            # config.json maps the model's classes to code in this second repo;
-            # fetching it now means the first search does not have to.
             "d('Alibaba-NLP/new-impl')"
         )
-        run([venv_python(COMPUTE), "-c", code], COMPUTE)
+        run([venv_python(SERVICE), "-c", code], SERVICE)
     print("\nInstalled. Next: python local.py check")
 
 
@@ -165,9 +158,7 @@ def cmd_check(args) -> None:
            "install Node 22 or newer: https://nodejs.org")
 
     print("Config (.env)")
-    # .env.sample carries a block for every chat model, so the ones not selected
-    # by LLM_TYPE keep their placeholders and are not a problem.
-    llm_type = env.get("LLM_TYPE", "azure").lower()
+    llm_type = env.get("LLM_TYPE", "litellm").lower()
     unused = tuple(p for p, t in (("AZURE_OPENAI_", "azure"), ("LITELLM_", "litellm")) if llm_type != t)
     unset = sorted(k for k, v in env.items() if "CHANGE_ME" in v and not k.startswith(unused))
     report(not unset, "no CHANGE_ME placeholders left", f"edit these in .env: {', '.join(unset)}")
@@ -175,22 +166,20 @@ def cmd_check(args) -> None:
     db_type = env.get("DB_TYPE", "mssql").lower()
     report(db_type == "mssql", f"DB_TYPE={db_type}", "DB_TYPE must be mssql")
 
-    storage = env.get("STORAGE_TYPE", "azure").lower()
+    storage = env.get("STORAGE_TYPE", "local").lower()
     if storage == "local":
         path = env.get("LOCAL_STORAGE_PATH", "")
         report(bool(path) and Path(path).is_absolute(), f"LOCAL_STORAGE_PATH={path or '(unset)'} is absolute",
-               "LOCAL_STORAGE_PATH must be an absolute path - the two services run from different folders")
+               "LOCAL_STORAGE_PATH must be an absolute path")
 
-    llm = env.get("LLM_TYPE", "azure").lower()
+    llm = env.get("LLM_TYPE", "litellm").lower()
     needs = {
-        "azure": ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT_NAME"],
         "litellm": ["LITELLM_BASE_URL", "LITELLM_API_KEY", "LITELLM_MODEL_NAME"],
-        "ollama": ["LLM_API_URL", "MODEL_NAME"],
-        "aws": ["AWS_REGION", "AWS_BEDROCK_MODEL_ID"],
-        "google": ["GOOGLE_API_KEY", "GOOGLE_MODEL_NAME"],
+        "azure":   ["AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT_NAME"],
+        "ollama":  ["LLM_API_URL", "MODEL_NAME"],
     }.get(llm)
     if needs is None:
-        report(False, f"LLM_TYPE={llm}", "LLM_TYPE must be litellm, azure, ollama, aws or google")
+        report(False, f"LLM_TYPE={llm}", "LLM_TYPE must be litellm, azure or ollama")
     else:
         missing = [k for k in needs if not env.get(k)]
         report(not missing, f"LLM_TYPE={llm} settings present", f"set in .env: {', '.join(missing)}")
@@ -222,19 +211,19 @@ def cmd_check(args) -> None:
            "start SQL Server, or fix Server/Port in DB_CONNECTION_STRING")
 
     print("Ports")
-    for name, port in (("main-service", MAIN_PORT), ("compute service", COMPUTE_PORT)):
-        report(port_free(port), f"{port} free for {name}", f"something is already listening on {port}")
+    report(port_free(MAIN_PORT), f"{MAIN_PORT} free for chatbot-service",
+           f"something is already listening on {MAIN_PORT}")
 
     if problems:
         sys.exit(f"\n{len(problems)} problem(s) above.")
-    print("\nAll good. Next: python local.py run (main-service creates the database and tables on its first start)")
+    print("\nAll good. Next: python local.py run  (chatbot-service creates the database on its first start)")
 
 
 # ------------------------------------------------------------------ db ------
 
 def cmd_db(args) -> None:
     load_env()
-    run([venv_python(MAIN), "scripts/apply_schema.py", *args.rest], MAIN)
+    run([venv_python(SERVICE), "scripts/apply_schema.py", *args.rest], SERVICE)
 
 
 # ----------------------------------------------------------------- run ------
@@ -246,8 +235,9 @@ def _pump(stream, label: str) -> None:
 
 def _start(label: str, cmd: list, cwd: Path) -> subprocess.Popen:
     proc = subprocess.Popen(
-        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
+        env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"},
     )
     threading.Thread(target=_pump, args=(proc.stdout, label), daemon=True).start()
     return proc
@@ -255,21 +245,19 @@ def _start(label: str, cmd: list, cwd: Path) -> subprocess.Popen:
 
 def cmd_run(args) -> None:
     load_env()
-    main_py, compute_py = venv_python(MAIN), venv_python(COMPUTE)
-    uvicorn = [main_py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(MAIN_PORT)]
+    py = venv_python(SERVICE)
+    uvicorn_cmd = [py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(MAIN_PORT)]
     if args.reload:
-        uvicorn.append("--reload")
+        uvicorn_cmd.append("--reload")
 
     procs = {
-        "compute": _start("compute", [compute_py, "-m", "app"], COMPUTE),
-        "kb-worker": _start("kb-worker", [compute_py, "-m", "celery", "-A", "app.celery_app", "worker", "--loglevel=info", "-n", "local@%h"], COMPUTE),
-        "main": _start("main", uvicorn, MAIN),
+        "chatbot-service": _start("chatbot-service", uvicorn_cmd, SERVICE),
+        "kb-worker":       _start("kb-worker", [py, "-m", "app.worker.run"], SERVICE),
     }
     print(
-        f"Starting: main-service http://127.0.0.1:{MAIN_PORT}  |  "
-        f"Prompts API http://127.0.0.1:{MAIN_PORT}/prompts  |  "
-        f"compute REST 127.0.0.1:{COMPUTE_PORT}  |  kb-worker (celery)\n"
-        "  (the first start loads the embedding model - give it a minute)\nCtrl+C stops all."
+        f"Starting: chatbot-service http://127.0.0.1:{MAIN_PORT}/docs\n"
+        "          kb-worker (ingest queue)\n"
+        "  (Ctrl+C stops both)"
     )
     failed = False
     try:
@@ -290,7 +278,6 @@ def cmd_run(args) -> None:
             except subprocess.TimeoutExpired:
                 p.kill()
     if failed:
-        # A service that dies on its own is a failure; only Ctrl+C is a clean stop.
         sys.exit(1)
 
 
@@ -310,13 +297,13 @@ def cmd_ui(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("install", help="create a .venv per service and pip install its requirements; download the embedding model").set_defaults(fn=cmd_install)
+    sub.add_parser("install", help="create a .venv and pip install requirements.txt; download the embedding model if EMBEDDING_TYPE=local").set_defaults(fn=cmd_install)
     sub.add_parser("check", help="verify .env and that Redis, MongoDB and the database are reachable").set_defaults(fn=cmd_check)
-    db = sub.add_parser("db", help="create the database and apply the schema now (--status, --force); main-service also does this at startup")
+    db = sub.add_parser("db", help="create the database and apply the schema now; chatbot-service also does this at startup")
     db.add_argument("rest", nargs=argparse.REMAINDER)
     db.set_defaults(fn=cmd_db)
-    r = sub.add_parser("run", help="start main-service and the compute service")
-    r.add_argument("--reload", action="store_true", help="restart main-service when its code changes")
+    r = sub.add_parser("run", help="start chatbot-service and the kb-worker")
+    r.add_argument("--reload", action="store_true", help="restart chatbot-service when its code changes")
     r.set_defaults(fn=cmd_run)
     sub.add_parser("ui", help="start the web UI dev server").set_defaults(fn=cmd_ui)
 

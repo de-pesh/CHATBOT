@@ -35,11 +35,12 @@ async def set_document_version(
 
 
 async def delete_document(settings: Settings, file_id: str, collection_name: str | None = None) -> str:
-    """Hard-deletes one document's chunks from the vector store. Returns a summary message.
+    """Hard-deletes one document's chunks from one collection. Returns a summary message.
 
-    `collection_name` overrides the default English collection; pass it when the file's
-    document_language is 'ar' or 'mixed' so the right collection is targeted.
-    """
+    Always pass `collection_name` explicitly. Call this once per collection in a loop over
+    all language collections (en/ar/mixed, active and disabled) so chunks are found regardless
+    of which collection they were indexed into. Omitting it only targets the default English
+    active collection and will miss chunks in ar, mixed, or any disabled collection."""
     target = collection_name or settings.MONGODB_COLLECTION_NAME
     try:
         async with create_vector_store(settings) as store:

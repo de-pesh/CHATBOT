@@ -4,6 +4,7 @@ Each Arabic document contributes one entry (keyed by file_id). At translation
 time all entries are merged into a single glossary and injected into the prompt.
 """
 import logging
+import time
 from datetime import datetime, timezone
 
 import motor.motor_asyncio
@@ -16,6 +17,12 @@ logger = logging.getLogger(__name__)
 # creating a new client per call would spin up a separate pool each time.
 _client: motor.motor_asyncio.AsyncIOMotorClient | None = None
 _client_uri: str | None = None
+
+# In-process cache: (terms_list, loaded_at). Avoids a MongoDB round-trip on every
+# Arabic fallback turn and every translate call within the same pod. TTL is short
+# so a newly indexed Arabic file's terms are visible within a minute.
+_terms_cache: tuple[list[str], float] | None = None
+_TERMS_CACHE_TTL = 60.0  # seconds
 
 
 def _get_db(settings: Settings):
@@ -72,9 +79,18 @@ async def delete_terms(settings: Settings, file_id) -> None:
 async def load_all_terms(settings: Settings) -> list[str]:
     """Return all Arabic terms across every document as a deduplicated flat list.
 
+    Results are cached in-process for TERMS_CACHE_TTL seconds so repeated calls
+    within the same turn (answer step + translate step) hit MongoDB at most once.
+
     Returns [] when MongoDB is not configured or the query fails — the translate
     step falls back to framework-quality Arabic instructions without a glossary.
     """
+    global _terms_cache
+    if _terms_cache is not None:
+        cached_terms, loaded_at = _terms_cache
+        if time.monotonic() - loaded_at < _TERMS_CACHE_TTL:
+            return cached_terms
+
     _, db = _get_db(settings)
     if db is None:
         return []
@@ -90,7 +106,9 @@ async def load_all_terms(settings: Settings) -> list[str]:
                 if key and key not in seen:
                     seen.add(key)
                     all_terms.append(key)
-        return all_terms[:200]  # cap so the prompt stays manageable
+        result = all_terms[:200]  # cap so the prompt stays manageable
+        _terms_cache = (result, time.monotonic())
+        return result
     except Exception as e:
         logger.warning("Could not load Arabic terminology: %s", e)
         return []

@@ -1,0 +1,169 @@
+# Full local chatbot stack — merged chatbot-service handles both HTTP and ingestion.
+#
+#   docker compose build          # first time
+#   docker compose up -d
+#   docker compose ps
+#   docker compose logs -f chatbot-service
+#   docker compose logs -f kb-worker
+#   docker compose down           # add -v to wipe the databases too
+#
+# The UI is on http://localhost:3006 (nginx redirects to /chatbot/).
+# The browser talks to chatbot-service directly on :8000.
+
+# ---------------------------------------------------------------------------
+# WHERE CONFIGURATION LIVES
+#
+# ONE file: `.env` next to this one (copy .env.sample to start). Every variable
+# in it is handed to the app containers (chatbot-service, kb-worker), so adding
+# or changing a setting is an edit to .env and nothing else. Apply with:
+#   docker compose up -d
+#
+# This file sets only what is *different inside Docker*, in the block below:
+# service hostnames instead of localhost, and container paths.
+# ---------------------------------------------------------------------------
+x-docker-only: &docker-only
+  REDIS_URL: "${DOCKER_REDIS_URL:-redis://redis:6379/0}"
+  DB_TYPE: "mssql"
+  QUEUE_TYPE: "redis"
+  DB_CONNECTION_STRING: "${DOCKER_DB_CONNECTION_STRING:-Server=mssql,1433;UserID=sa;Password=${MSSQL_SA_PASSWORD:-Chatbot_Local_1};Database=${MSSQL_DATABASE_NAME:-chatbot}}"
+  MONGO_CONNECTION_STRING: "${DOCKER_MONGO_CONNECTION_STRING:-mongodb://mongo:27017/?directConnection=true}"
+  LOCAL_STORAGE_PATH: "/data/files"
+  AZURE_STORAGE_ACCOUNT_URL: "https://${AZURE_STORAGE_ACCOUNT_NAME:-}.blob.core.windows.net"
+  BLOB_CONTAINER_NAME: "${AZURE_STORAGE_CONTAINER_NAME:-}"
+  BLOB_CONNECTION_STRING: "DefaultEndpointsProtocol=https;AccountName=${AZURE_STORAGE_ACCOUNT_NAME:-};AccountKey=${AZURE_STORAGE_ACCOUNT_KEY:-};EndpointSuffix=core.windows.net"
+
+x-svc-defaults: &svc-defaults
+  restart: unless-stopped
+  networks: [chatbot]
+
+# Common build definition for chatbot-service and kb-worker (same image).
+x-chatbot-build: &chatbot-build
+  context: ./chatbot-service
+  args:
+    BASE_REGISTRY: "${BASE_REGISTRY:-registry.access.redhat.com}"
+    PIP_INDEX_URL: "${PIP_INDEX_URL:-}"
+    PIP_TRUSTED_HOST: "${PIP_TRUSTED_HOST:-}"
+    EPEL_RPM_URL: "${EPEL_RPM_URL:-https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm}"
+    OCR_MODE: "${OCR_MODE:-optional}"
+    OCR_PACKAGES: "${OCR_PACKAGES:-tesseract tesseract-langpack-eng tesseract-langpack-ara ghostscript qpdf pngquant unpaper libreoffice-headless}"
+
+services:
+
+  # ---------------------------------------------------------------- infra ---
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [chatbot]
+
+  mongo:
+    image: ${MONGO_IMAGE:-mongo:7}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-mongo
+    ports:
+      - "${MONGO_HOST_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+    networks: [chatbot]
+
+  mssql:
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-mssql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "${MSSQL_PID:-Developer}"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-Chatbot_Local_1}"
+    ports:
+      - "${MSSQL_HOST_PORT:-1433}:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+    networks: [chatbot]
+
+  # ------------------------------------------------------------- services ---
+
+  # HTTP API server — also creates/applies the SQL schema at startup.
+  chatbot-service:
+    <<: *svc-defaults
+    build: *chatbot-build
+    image: ${CHATBOT_IMAGE:-chatbot/chatbot-service:local}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-chatbot-service
+    env_file: .env
+    environment:
+      <<: *docker-only
+    ports:
+      - "${MAIN_SERVICE_HOST_PORT:-8000}:8000"
+    volumes:
+      - file-store:/data/files
+    depends_on:
+      mssql: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  # Ingest worker — same image as chatbot-service, different command.
+  # WORKER_BRPOP_TIMEOUT / WORKER_LEASE_SECONDS (in .env) control queue behaviour.
+  kb-worker:
+    <<: *svc-defaults
+    build: *chatbot-build
+    image: ${CHATBOT_IMAGE:-chatbot/chatbot-service:local}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-kb-worker
+    command: ["python", "-m", "app.worker.run"]
+    env_file: .env
+    environment:
+      <<: *docker-only
+      CHATBOT_SERVICE_URL: "http://chatbot-service:8000"
+    volumes:
+      - file-store:/data/files
+    depends_on:
+      chatbot-service: {condition: service_started}
+      redis: {condition: service_healthy}
+      mssql: {condition: service_healthy}
+
+  # nginx serving the built SPA under /chatbot/.
+  frontend:
+    <<: *svc-defaults
+    build:
+      context: ./FE
+      args:
+        BASE_REGISTRY: "${BASE_REGISTRY:-registry.access.redhat.com}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
+        BUILD_SCRIPT: "${BUILD_SCRIPT:-build:local}"
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+    image: ${FRONTEND_IMAGE:-chatbot/frontend:local}
+    container_name: ${CONTAINER_PREFIX:-chatbot}-frontend
+    ports:
+      - "${FRONTEND_HOST_PORT:-3006}:8080"
+    depends_on:
+      - chatbot-service
+
+networks:
+  chatbot:
+    name: ${CONTAINER_PREFIX:-chatbot}
+
+volumes:
+  redis-data:
+  mongo-data:
+  mssql-data:
+  file-store:

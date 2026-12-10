@@ -1,7 +1,7 @@
 """The producer side of QUEUE_TYPE=celery: `send_message` becomes a Celery task.
 
 The API pods use this to hand a file to the ingest workers. It never consumes: the worker
-is a separate process inside parsing-indexing-service (`celery -A app.celery_app worker`).
+runs as `python -m app.worker.run` (the kb-worker pod).
 
 Priorities are not carried over: Redis priorities in Celery need extra queue configuration and nothing
 here sends anything but the default.
@@ -102,6 +102,6 @@ class CeleryQueueService(MessageQueueService):
         on_dead_letter: DeadLetterFuncType | None = None,
     ) -> None:
         raise NotImplementedError(
-            "With QUEUE_TYPE=celery the worker runs in parsing-indexing-service: "
-            "celery -A app.celery_app worker",
+            "With QUEUE_TYPE=celery, consuming is handled by the Celery framework, not by this "
+            "run_worker call. Use QUEUE_TYPE=redis and run: python -m app.worker.run"
         )

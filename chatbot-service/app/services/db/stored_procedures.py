@@ -49,9 +49,6 @@ class StoredProcedures:
     UPSERT_CHATBOT_FEEDBACK = "upsert_chatbot_feedback"
     FILTER_CHATBOT_FEEDBACK = "filter_chatbot_feedback"
 
-    # Citation grounding check, run after the answer is sent - scripts/mssql/07_chatbot_grounding.sql.
-    UPDATE_CHATBOT_HISTORY_GROUNDING = "update_chatbot_history_grounding"
-
     # Users, for auth and for what the chat prompts know about the caller (role, display_name,
     # preferences - scripts/mssql/05_users.sql). role is a plain 'admin'/'user' column, not a
     # join - see app.dependencies.require_admin. DISABLE_AUTH is still True by default (see
@@ -61,7 +58,7 @@ class StoredProcedures:
     UPSERT_USER = "upsert_user"
     UPDATE_USER_PROFILE = "update_user_profile"
 
-    # DMS document tables - scripts/mssql/17_dms_and_tenant_context.sql.
-    FILTER_DMS_DOCUMENTS = "filter_dms_documents"
-    FILTER_DMS_DOCUMENT_VERSIONS = "filter_dms_document_versions"
-    GET_DMS_DOCUMENT_VERSION = "get_dms_document_version"
+    # Persistent prompt overrides - scripts/mssql/19_prompt_overrides.sql.
+    UPSERT_PROMPT_OVERRIDE = "upsert_prompt_override"
+    DELETE_PROMPT_OVERRIDE = "delete_prompt_override"
+    LIST_PROMPT_OVERRIDES = "list_prompt_overrides"

@@ -1,10 +1,10 @@
 # Builds the images and pushes them to Quay. Run on a machine with Docker that can reach the registry.
 #
 #   docker login quay-quay-registry.apps.dda-desc-az1-01.desccii.local
-#   .\openshift\build-push.ps1 v1               # all of them
-#   .\openshift\build-push.ps1 v1 main-service  # one: main-service | indexing | frontend | tika
+#   .\openshift\build-push.ps1 v1                 # all of them
+#   .\openshift\build-push.ps1 v1 chatbot-service # one: chatbot-service | frontend | tika
 #
-# The frontend has the API address baked in at build time: $API_URL must be the main-service route in 08-routes.yaml.
+# The frontend has the API address baked in at build time: $API_URL must be the chatbot-service route in 08-routes.yaml.
 
 param(
     [Parameter(Mandatory)][string]$Tag,
@@ -39,20 +39,13 @@ function Build-And-Push([string]$name, [string]$ctx, [string[]]$extra) {
     if ($LASTEXITCODE -ne 0) { throw "docker push failed for $name" }
 }
 
-if (Want "main-service") {
-    $a = @("--build-arg","BASE_REGISTRY=$BASE_REGISTRY")
-    if ($PIP_INDEX_URL)    { $a += "--build-arg","PIP_INDEX_URL=$PIP_INDEX_URL" }
-    if ($PIP_TRUSTED_HOST) { $a += "--build-arg","PIP_TRUSTED_HOST=$PIP_TRUSTED_HOST" }
-    Build-And-Push "chatbot-main-service" "main-service-chatbot" $a
-}
-
-# EMBEDDING_MODE=remote: the embedding model is called over the LiteLLM proxy, so no torch / model is baked in.
-if (Want "indexing") {
+# Merged service: HTTP API + ingest worker share one image.
+if (Want "chatbot-service") {
     $a = @("--build-arg","BASE_REGISTRY=$BASE_REGISTRY","--build-arg","EPEL_RPM_URL=$EPEL_RPM_URL",
-           "--build-arg","EMBEDDING_MODE=remote","--build-arg","OCR_MODE=optional")
+           "--build-arg","OCR_MODE=optional")
     if ($PIP_INDEX_URL)    { $a += "--build-arg","PIP_INDEX_URL=$PIP_INDEX_URL" }
     if ($PIP_TRUSTED_HOST) { $a += "--build-arg","PIP_TRUSTED_HOST=$PIP_TRUSTED_HOST" }
-    Build-And-Push "chatbot-parsing-indexing-service" "parsing-indexing-service" $a
+    Build-And-Push "chatbot-service" "chatbot-service" $a
 }
 
 if (Want "frontend") {
@@ -74,4 +67,4 @@ if (Want "tika") {
     docker push "$REGISTRY/tika:4.0.0"
 }
 
-Write-Host "Pushed tag $Tag. Next:  .\openshift\deploy.ps1 $Tag"
+Write-Host "Pushed tag $Tag.  Next:  .\openshift\deploy.ps1 $Tag"

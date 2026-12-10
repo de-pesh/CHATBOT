@@ -1,0 +1,2080 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Chat</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+<style>
+/* ── tokens ── */
+:root {
+  --bg:         #eef3fb;
+  --surface:    #ffffff;
+  --surface2:   #f4f7fe;
+  --border:     #d6e3f3;
+  --accent:     #3a6ea8;
+  --accent2:    #2a5a98;
+  --accent-lt:  #e8f0fb;
+  --user-bg:    #4a5568;
+  --user-fg:    #ffffff;
+  --bot-fg:     #172554;
+  --fg:         #1e3654;
+  --muted:      #5b6b82;
+  --dim:        #9aabbd;
+  --danger:     #c0392b;
+  --warn:       #b45309;
+  --success:    #166534;
+  --f:          'Inter', system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:        #0d1929; --surface:  #162035; --surface2: #1b2a42;
+    --border:    #2a3e5c; --accent:   #5b8ec5; --accent2:  #4878ae;
+    --accent-lt: #152236; --user-bg:  #374357; --user-fg:  #e8edf5;
+    --bot-fg:    #c8d8f0; --fg:       #d8e8f8; --muted:    #7d96b4;
+    --dim:       #4d6580; --danger:   #f87171; --warn:     #fb923c; --success: #4ade80;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:        #0d1929; --surface:  #162035; --surface2: #1b2a42;
+  --border:    #2a3e5c; --accent:   #5b8ec5; --accent2:  #4878ae;
+  --accent-lt: #152236; --user-bg:  #374357; --user-fg:  #e8edf5;
+  --bot-fg:    #c8d8f0; --fg:       #d8e8f8; --muted:    #7d96b4;
+  --dim:       #4d6580; --danger:   #f87171; --warn:     #fb923c; --success: #4ade80;
+  color-scheme: dark;
+}
+
+*,*::before,*::after{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  font-family:var(--f);font-size:14px;line-height:1.5;
+  background:var(--bg);color:var(--fg);
+  display:flex;flex-direction:column;
+  padding-left:max(0px,env(safe-area-inset-left,0px));
+  padding-right:max(0px,env(safe-area-inset-right,0px));
+  padding-block:0;
+}
+
+/* ── shell ── */
+#app{
+  display:flex;flex-direction:column;height:100%;
+  max-width:860px;width:100%;margin:0 auto;
+  background:var(--surface);
+  border-left:1px solid var(--border);border-right:1px solid var(--border);
+  position:relative;overflow:hidden;
+}
+@media(max-width:520px){#app{border:none;}}
+
+/* ── header ── */
+#hdr{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:9px max(16px,env(safe-area-inset-right,0px)) 9px max(16px,env(safe-area-inset-left,0px));
+  background:var(--surface2);border-bottom:1px solid var(--border);flex-shrink:0;gap:8px;
+}
+.hdr-l{display:flex;gap:6px;align-items:center;}
+.hdr-r{display:flex;gap:1px;align-items:center;}
+
+.tab-btn{
+  font-family:var(--f);font-size:13px;font-weight:500;
+  padding:5px 14px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--border);background:transparent;color:var(--fg);
+  transition:background .15s,color .15s;
+}
+.tab-btn.active{background:var(--accent);color:#fff;border-color:var(--accent);}
+
+.icon-btn{
+  width:34px;height:34px;border:none;background:transparent;cursor:pointer;
+  color:var(--accent);border-radius:6px;display:flex;align-items:center;justify-content:center;
+  transition:background .15s;flex-shrink:0;
+}
+.icon-btn:hover{background:var(--accent-lt);}
+.icon-btn.dim{color:var(--dim);}
+.icon-btn.dim:hover{color:var(--accent);background:var(--accent-lt);}
+.icon-btn.on{color:var(--accent);}
+.icon-btn:disabled{opacity:.4;cursor:default;}
+.icon-btn:disabled:hover{background:transparent;}
+.icon-btn svg{pointer-events:none;}
+
+/* user identity badge in header */
+#identity-badge{
+  display:flex;align-items:center;gap:5px;
+  font-size:.75rem;color:var(--muted);
+  padding:3px 8px;border-radius:12px;
+  border:1px solid var(--border);background:var(--surface);
+  cursor:pointer;transition:border-color .15s;max-width:180px;
+  overflow:hidden;
+}
+#identity-badge:hover{border-color:var(--accent);color:var(--accent);}
+#identity-badge span{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#identity-badge .dot{
+  width:7px;height:7px;border-radius:50%;
+  flex-shrink:0;background:var(--success);
+}
+#identity-badge .dot.unset{background:var(--warn);}
+
+/* ── panels ── */
+#chat-panel{
+  flex:1;min-height:0;overflow-y:auto;
+  padding:16px max(16px,env(safe-area-inset-right,0px)) 4px max(16px,env(safe-area-inset-left,0px));
+}
+#history-panel{
+  flex:1;min-height:0;overflow-y:auto;display:none;
+  padding:14px max(16px,env(safe-area-inset-right,0px)) 4px max(16px,env(safe-area-inset-left,0px));
+}
+#history-panel.active{display:block;}
+
+/* ── messages ── */
+.msg-row{display:flex;margin-bottom:18px;}
+.msg-row.user{justify-content:flex-end;}
+.msg-row.bot{justify-content:flex-start;}
+.bubble-wrap{display:flex;align-items:flex-end;gap:6px;max-width:88%;}
+.msg-row.user .bubble-wrap{flex-direction:row-reverse;}
+.avatar{
+  width:32px;height:32px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  flex-shrink:0;font-size:14px;
+}
+.msg-row.user .avatar{background:#23406a;color:#fff;border:1px solid #23406a;}
+.msg-row.bot  .avatar{background:var(--accent-lt);color:var(--accent);border:1px solid var(--border);}
+.bubble{
+  padding:10px 14px;font-size:.925rem;line-height:1.6;
+  word-break:break-word;white-space:pre-wrap;
+}
+.msg-row.user .bubble{
+  background:var(--user-bg);color:var(--user-fg);
+  border-radius:18px 18px 6px 18px;border:none;
+}
+.msg-row.bot .bubble{
+  background:var(--surface2);color:var(--bot-fg);
+  border:1px solid var(--border);border-radius:18px 18px 18px 6px;
+  white-space:normal;
+}
+/* markdown inside bot bubble */
+.bubble p{margin-bottom:.5em;}.bubble p:last-child{margin-bottom:0;}
+.bubble ul,.bubble ol{margin:.4em 0 .4em 1.4em;}.bubble li{margin-bottom:.2em;}
+.bubble code{font-size:.86em;background:rgba(0,0,0,.09);padding:.1em .35em;border-radius:3px;}
+.bubble pre{background:rgba(0,0,0,.1);padding:.7em 1em;border-radius:6px;overflow-x:auto;margin:.5em 0;}
+.bubble pre code{background:none;padding:0;}
+.bubble a{color:var(--accent);}
+.bubble h1,.bubble h2,.bubble h3{font-size:1em;font-weight:600;margin:.6em 0 .2em;}
+.bubble table{border-collapse:collapse;margin:.5em 0;font-size:.88em;}
+.bubble th,.bubble td{border:1px solid var(--border);padding:4px 8px;}
+.bubble th{background:var(--accent-lt);}
+.bubble strong{font-weight:600;}
+.bubble blockquote{border-left:3px solid var(--accent);margin:.5em 0;padding-left:.8em;color:var(--muted);}
+
+/* citation links — styled to look like pill badges */
+.bubble a[data-citation]{
+  display:inline-flex;align-items:center;gap:3px;
+  font-size:.8em;padding:1px 7px;border-radius:10px;
+  background:var(--accent-lt);border:1px solid var(--border);
+  color:var(--accent);text-decoration:none;
+  cursor:pointer;transition:background .12s;
+}
+.bubble a[data-citation]:hover{background:var(--border);}
+.bubble a[data-citation] svg{flex-shrink:0;}
+
+/* ── feedback ── */
+.fb-row{display:flex;align-items:center;gap:2px;margin-top:6px;}
+.fb-btn{
+  border:none;background:none;cursor:pointer;
+  color:var(--dim);padding:2px;border-radius:4px;
+  display:flex;align-items:center;transition:color .12s;
+}
+.fb-btn:hover{color:var(--accent);}
+.fb-btn.good{color:var(--accent);}
+.fb-btn.bad{color:var(--danger);}
+.grounding{color:var(--warn);font-size:.74rem;display:flex;align-items:center;gap:3px;margin-left:4px;}
+.comment-row{display:flex;gap:6px;align-items:center;margin-top:6px;}
+.comment-row input{
+  flex:1;padding:4px 8px;border:1px solid var(--border);border-radius:6px;
+  font-family:var(--f);font-size:.8rem;background:var(--surface);color:var(--fg);
+}
+.comment-row input:focus{outline:2px solid var(--accent);border-color:transparent;}
+.comment-row button{
+  border:none;background:none;cursor:pointer;color:var(--accent);
+  display:flex;align-items:center;padding:2px;border-radius:4px;
+}
+.comment-row button:hover{color:var(--accent2);}
+
+/* ── timing ── */
+.timing{font-size:.7rem;color:var(--muted);margin-top:8px;line-height:1.4;}
+
+/* ── status / typing ── */
+#status{
+  padding:0 max(16px,env(safe-area-inset-left,0px)) 8px;
+  font-size:.82rem;color:var(--muted);font-style:italic;flex-shrink:0;
+}
+.dots{display:inline-flex;gap:4px;align-items:center;vertical-align:middle;}
+.dots span{
+  width:5px;height:5px;background:var(--dim);border-radius:50%;
+  animation:bounce 1.2s infinite ease-in-out;
+}
+.dots span:nth-child(2){animation-delay:.2s;}
+.dots span:nth-child(3){animation-delay:.4s;}
+@keyframes bounce{0%,80%,100%{transform:translateY(0);}40%{transform:translateY(-5px);}}
+
+/* ── suggestions ── */
+#suggestions{
+  display:none;flex-wrap:wrap;gap:6px;
+  padding:4px max(16px,env(safe-area-inset-right,0px)) 6px max(16px,env(safe-area-inset-left,0px));
+  flex-shrink:0;
+}
+#suggestions.has-chips{display:flex;}
+.chip{
+  font-family:var(--f);font-size:.75rem;padding:5px 12px;
+  border-radius:20px;border:1px solid var(--border);
+  background:var(--accent-lt);color:var(--accent);
+  cursor:pointer;transition:background .15s;
+  text-align:left;line-height:1.35;
+}
+.chip:hover{background:var(--border);}
+
+/* ── input bar ── */
+#input-bar{
+  display:flex;align-items:flex-end;gap:8px;
+  padding:10px max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));
+  border-top:1px solid var(--border);background:var(--surface2);flex-shrink:0;
+}
+#msg-input{
+  flex:1;min-height:38px;max-height:120px;
+  padding:8px 12px;border:1px solid var(--border);border-radius:8px;
+  font-family:var(--f);font-size:.9rem;resize:none;overflow-y:auto;
+  background:var(--surface);color:var(--fg);line-height:1.5;
+}
+#msg-input:focus{outline:2px solid var(--accent);border-color:transparent;}
+#send-btn{
+  width:38px;height:38px;background:var(--accent);color:#fff;
+  border:none;border-radius:8px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  transition:background .15s;
+}
+#send-btn:hover{background:var(--accent2);}
+#send-btn:disabled{background:var(--dim);cursor:default;}
+
+/* ── history ── */
+.hist-search-wrap{position:relative;margin-bottom:12px;}
+.hist-search-wrap svg{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--dim);pointer-events:none;}
+#hist-search{
+  width:100%;padding:7px 10px 7px 32px;
+  border:1px solid var(--border);border-radius:8px;
+  font-family:var(--f);font-size:.88rem;background:var(--surface);color:var(--fg);
+}
+#hist-search:focus{outline:2px solid var(--accent);}
+.hist-title{font-weight:600;font-size:.95rem;margin-bottom:8px;}
+.hist-item{
+  display:flex;align-items:flex-start;gap:8px;padding:8px;
+  border-radius:6px;cursor:pointer;transition:background .12s;
+}
+.hist-item:hover{background:var(--surface2);}
+.hist-item-text{min-width:0;}
+.hist-item-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.88rem;}
+.hist-item-date{font-size:.75rem;color:var(--muted);}
+
+/* ── overlays (auth gate + identity gate share the same shell) ── */
+.overlay{
+  position:absolute;inset:0;background:rgba(13,25,41,.6);backdrop-filter:blur(4px);
+  display:none;align-items:center;justify-content:center;z-index:100;
+}
+.overlay.on{display:flex;}
+.modal-card{
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  padding:30px 28px;width:100%;max-width:400px;
+  display:flex;flex-direction:column;gap:14px;
+  margin:0 16px;box-shadow:0 8px 32px rgba(0,0,0,.18);
+}
+.modal-card h2{font-size:1.1rem;font-weight:600;text-align:center;margin:0;}
+.modal-card p{font-size:.83rem;color:var(--muted);text-align:center;margin:0;}
+.modal-card label{font-size:.82rem;font-weight:500;color:var(--muted);margin-bottom:2px;display:block;}
+.field-group{display:flex;flex-direction:column;gap:4px;}
+.modal-card input, .modal-card select{
+  padding:9px 12px;border:1px solid var(--border);border-radius:7px;
+  font-family:var(--f);font-size:.9rem;background:var(--surface);color:var(--fg);
+}
+.modal-card input:focus, .modal-card select:focus{outline:2px solid var(--accent);border-color:transparent;}
+.modal-card input[type="checkbox"]{
+  width:16px;height:16px;padding:0;cursor:pointer;accent-color:var(--accent);
+}
+.check-row{display:flex;align-items:center;gap:8px;}
+.check-row label{margin:0;cursor:pointer;}
+.modal-submit{
+  padding:9px;background:var(--accent);color:#fff;border:none;
+  border-radius:7px;font-family:var(--f);font-size:.9rem;font-weight:500;cursor:pointer;
+}
+.modal-submit:hover{background:var(--accent2);}
+.modal-submit:disabled{background:var(--dim);cursor:default;}
+.modal-err{color:var(--danger);font-size:.82rem;text-align:center;}
+.modal-divider{height:1px;background:var(--border);margin:0 -4px;}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+
+/* ── export menu ── */
+#export-menu{
+  position:absolute;top:54px;right:max(16px,env(safe-area-inset-right,0px));
+  background:var(--surface);border:1px solid var(--border);border-radius:8px;
+  overflow:hidden;z-index:60;display:none;min-width:190px;
+  box-shadow:0 4px 16px rgba(0,0,0,.12);
+}
+#export-menu.on{display:block;}
+.exp-item{
+  display:flex;align-items:center;gap:10px;padding:11px 16px;
+  cursor:pointer;font-size:.875rem;transition:background .12s;
+}
+.exp-item:hover{background:var(--surface2);}
+.exp-item:not(:last-child){border-bottom:1px solid var(--border);}
+
+/* ── toast ── */
+#toast{
+  position:fixed;bottom:70px;left:50%;transform:translateX(-50%);
+  background:#1e293b;color:#fff;padding:7px 16px;border-radius:8px;
+  font-size:.82rem;pointer-events:none;opacity:0;transition:opacity .2s;
+  z-index:200;white-space:nowrap;
+}
+#toast.show{opacity:1;}
+
+/* scrollbar */
+::-webkit-scrollbar{width:6px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
+
+/* ── admin panel ── */
+#admin-panel{
+  flex:1;min-height:0;overflow-y:auto;display:none;
+  padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));
+}
+#admin-panel.active{display:block;}
+
+.admin-section{margin-bottom:28px;}
+.admin-section-title{
+  font-size:.95rem;font-weight:600;color:var(--fg);
+  margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.admin-section-title .section-actions{display:flex;gap:6px;align-items:center;}
+
+.upload-zone{
+  border:2px dashed var(--border);border-radius:10px;
+  padding:24px;text-align:center;cursor:pointer;
+  transition:border-color .15s,background .15s;color:var(--muted);
+  font-size:.88rem;line-height:1.5;
+}
+.upload-zone:hover,.upload-zone.drag-over{
+  border-color:var(--accent);background:var(--accent-lt);color:var(--accent);
+}
+.upload-zone svg{margin-bottom:8px;display:block;margin-left:auto;margin-right:auto;}
+#upload-file-input{display:none;}
+
+.upload-progress{
+  display:none;margin-top:10px;background:var(--surface2);
+  border-radius:6px;overflow:hidden;height:6px;
+}
+.upload-progress-bar{height:100%;background:var(--accent);width:0%;transition:width .2s;}
+.upload-progress.active{display:block;}
+
+.files-toolbar{
+  display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;
+}
+.files-toolbar input[type="text"]{
+  flex:1;min-width:140px;padding:6px 10px;
+  border:1px solid var(--border);border-radius:6px;
+  font-family:var(--f);font-size:.85rem;background:var(--surface);color:var(--fg);
+}
+.files-toolbar input:focus{outline:2px solid var(--accent);border-color:transparent;}
+.files-toolbar select{
+  padding:6px 10px;border:1px solid var(--border);border-radius:6px;
+  font-family:var(--f);font-size:.85rem;background:var(--surface);color:var(--fg);
+}
+.files-toolbar select:focus{outline:2px solid var(--accent);border-color:transparent;}
+
+.files-table-wrap{overflow-x:auto;}
+table.files-table{width:100%;border-collapse:collapse;font-size:.82rem;}
+table.files-table th{
+  text-align:left;padding:7px 10px;
+  background:var(--surface2);color:var(--muted);font-weight:500;
+  border-bottom:1px solid var(--border);white-space:nowrap;
+}
+table.files-table td{padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:middle;}
+table.files-table tr:hover td{background:var(--accent-lt);}
+table.files-table .filename{
+  max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;
+}
+
+.status-badge{
+  display:inline-block;padding:2px 8px;border-radius:10px;
+  font-size:.74rem;font-weight:500;white-space:nowrap;
+}
+.status-badge.active   {background:#dcfce7;color:#166534;}
+.status-badge.indexed  {background:#dbeafe;color:#1e40af;}
+.status-badge.pending  {background:#fef9c3;color:#854d0e;}
+.status-badge.failed   {background:#fee2e2;color:#991b1b;}
+.status-badge.disabled {background:var(--surface2);color:var(--muted);}
+.status-badge.inactive {background:var(--surface2);color:var(--muted);}
+
+[data-theme="dark"] .status-badge.active   {background:#14532d;color:#4ade80;}
+[data-theme="dark"] .status-badge.indexed  {background:#1e3a8a;color:#93c5fd;}
+[data-theme="dark"] .status-badge.pending  {background:#713f12;color:#fde047;}
+[data-theme="dark"] .status-badge.failed   {background:#7f1d1d;color:#fca5a5;}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .status-badge.active   {background:#14532d;color:#4ade80;}
+  :root:not([data-theme="light"]) .status-badge.indexed  {background:#1e3a8a;color:#93c5fd;}
+  :root:not([data-theme="light"]) .status-badge.pending  {background:#713f12;color:#fde047;}
+  :root:not([data-theme="light"]) .status-badge.failed   {background:#7f1d1d;color:#fca5a5;}
+}
+
+.row-actions{display:flex;gap:4px;align-items:center;}
+.act-btn{
+  border:none;background:none;cursor:pointer;padding:4px 6px;border-radius:5px;
+  font-size:.78rem;font-weight:500;display:inline-flex;align-items:center;gap:3px;
+  transition:background .12s,color .12s;
+}
+.act-btn.reindex{color:var(--accent);}
+.act-btn.reindex:hover{background:var(--accent-lt);}
+.act-btn.del{color:var(--danger);}
+.act-btn.del:hover{background:#fee2e2;}
+.act-btn:disabled{opacity:.45;cursor:default;}
+.act-btn:disabled:hover{background:none;}
+
+.files-empty{padding:28px;text-align:center;color:var(--muted);font-size:.88rem;}
+.admin-load-err{color:var(--danger);font-size:.82rem;padding:8px 0;}
+
+.sm-btn{
+  font-family:var(--f);font-size:.8rem;font-weight:500;
+  padding:5px 12px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--border);background:transparent;color:var(--fg);
+  transition:background .15s;display:inline-flex;align-items:center;gap:5px;
+}
+.sm-btn:hover{background:var(--surface2);}
+.sm-btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
+.sm-btn.primary:hover{background:var(--accent2);}
+
+/* ── chat settings bar ── */
+#chat-settings-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:5px max(16px,env(safe-area-inset-right,0px)) 5px max(16px,env(safe-area-inset-left,0px));
+  border-top:1px solid var(--border);background:var(--surface2);flex-shrink:0;
+}
+.settings-label{font-size:.74rem;color:var(--muted);white-space:nowrap;}
+.lang-toggle{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;}
+.lang-opt{
+  font-family:var(--f);font-size:.74rem;font-weight:500;padding:3px 9px;
+  border:none;background:transparent;color:var(--muted);cursor:pointer;
+  transition:background .12s,color .12s;
+}
+.lang-opt.active{background:var(--accent);color:#fff;}
+.lang-opt:not(.active):hover{background:var(--border);}
+#version-scope-input{
+  font-family:var(--f);font-size:.78rem;padding:3px 8px;
+  border:1px solid var(--border);border-radius:6px;width:120px;
+  background:var(--surface);color:var(--fg);
+}
+#version-scope-input:focus{outline:2px solid var(--accent);border-color:transparent;}
+
+/* ── upload options ── */
+.upload-options{
+  display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;
+  margin-top:8px;padding:10px 14px;
+  background:var(--surface2);border:1px solid var(--border);border-radius:8px;
+}
+@media(max-width:560px){.upload-options{grid-template-columns:1fr;}}
+.uo-field{display:flex;flex-direction:column;gap:3px;}
+.uo-field.full{grid-column:1/-1;}
+.uo-label{font-size:.78rem;font-weight:500;color:var(--muted);}
+.uo-hint{font-size:.7rem;color:var(--dim);}
+.upload-options select,.upload-options input[type="text"],.upload-options input[type="date"]{
+  font-family:var(--f);font-size:.82rem;padding:5px 8px;
+  border:1px solid var(--border);border-radius:6px;
+  background:var(--surface);color:var(--fg);
+}
+.upload-options select:focus,
+.upload-options input[type="text"]:focus,
+.upload-options input[type="date"]:focus{outline:2px solid var(--accent);border-color:transparent;}
+.uo-check-row{display:flex;align-items:center;gap:7px;padding-top:4px;}
+.uo-check-row input[type="checkbox"]{accent-color:var(--accent);width:14px;height:14px;}
+
+/* status select in table */
+.status-select{
+  font-family:var(--f);font-size:.75rem;padding:3px 5px;
+  border:1px solid var(--border);border-radius:5px;
+  background:var(--surface);color:var(--fg);cursor:pointer;
+}
+.status-select:focus{outline:2px solid var(--accent);border-color:transparent;}
+</style>
+</head>
+<body>
+<!-- ═══ MARKUP ════════════════════════════════════════════════════════════════ -->
+
+<div id="app">
+
+  <!-- ── auth gate (JWT login) ── -->
+  <div id="auth-gate" class="overlay">
+    <div class="modal-card">
+      <h2>Sign in</h2>
+      <p>Enter your credentials to continue</p>
+      <input id="auth-email" type="email" placeholder="Email" autocomplete="email">
+      <input id="auth-password" type="password" placeholder="Password" autocomplete="current-password">
+      <button class="modal-submit" id="auth-btn">Sign in</button>
+      <div class="modal-err" id="auth-err" hidden></div>
+    </div>
+  </div>
+
+  <!-- ── identity gate (platform user context) ── -->
+  <div id="identity-gate" class="overlay">
+    <div class="modal-card">
+      <h2>Who are you?</h2>
+      <p>Set your user context. These are sent as headers on every request to isolate your sessions from other users.</p>
+
+      <div class="field-group">
+        <label for="id-user-id">User ID <span style="color:var(--danger)">*</span></label>
+        <input id="id-user-id" type="text" placeholder="e.g. a1b2c3d4-…" autocomplete="off">
+      </div>
+
+      <div class="row2">
+        <div class="field-group">
+          <label for="id-entity-id">Entity ID</label>
+          <input id="id-entity-id" type="text" placeholder="optional GUID" autocomplete="off">
+        </div>
+        <div class="field-group">
+          <label for="id-tenant-id">Tenant ID</label>
+          <input id="id-tenant-id" type="text" placeholder="optional GUID" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="id-user-type">User Type</label>
+        <select id="id-user-type">
+          <option value="user">user</option>
+          <option value="admin">admin</option>
+          <option value="demo_user">demo_user</option>
+        </select>
+      </div>
+
+      <div class="check-row">
+        <input id="id-is-admin" type="checkbox">
+        <label for="id-is-admin">Is admin (grants access to file management routes)</label>
+      </div>
+
+      <div class="field-group">
+        <label for="id-internal-token">Internal Token <span style="color:var(--danger)">*</span></label>
+        <input id="id-internal-token" type="text" placeholder="X-Internal-Token value (from 01-secrets.yaml)" autocomplete="off">
+        <small style="color:var(--muted,#888);font-size:0.78rem">Must match INTERNAL_API_SECRET in the cluster secret.</small>
+      </div>
+
+      <button class="modal-submit" id="identity-btn">Save &amp; Continue</button>
+      <div class="modal-err" id="identity-err" hidden></div>
+    </div>
+  </div>
+
+  <!-- export dropdown -->
+  <div id="export-menu">
+    <div class="exp-item" id="exp-clipboard">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      Copy to clipboard
+    </div>
+    <div class="exp-item" id="exp-download">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Download as text
+    </div>
+  </div>
+
+  <!-- header -->
+  <div id="hdr">
+    <div class="hdr-l">
+      <button class="tab-btn active" id="tab-chat-btn">AI Chat</button>
+      <button class="tab-btn" id="tab-admin-btn">Admin</button>
+    </div>
+    <div class="hdr-r">
+      <!-- identity badge (click to re-open identity dialog) -->
+      <div id="identity-badge" title="Click to change user identity">
+        <span class="dot unset" id="identity-dot"></span>
+        <span id="identity-label">No identity</span>
+      </div>
+      <!-- timer -->
+      <button class="icon-btn dim" id="btn-timer" title="Show answer times">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 3 5"/><path d="M19 3l2 2"/></svg>
+      </button>
+      <!-- export -->
+      <button class="icon-btn" id="btn-export" title="Export chat" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </button>
+      <!-- new chat -->
+      <button class="icon-btn" id="btn-new" title="New chat">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="14"/><line x1="9" y1="11" x2="15" y2="11"/></svg>
+      </button>
+      <!-- history -->
+      <button class="icon-btn" id="btn-history" title="History">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><polyline points="12 7 12 12 15 15"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- chat panel -->
+  <div id="chat-panel"></div>
+
+  <!-- history panel -->
+  <div id="history-panel">
+    <div class="hist-search-wrap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input id="hist-search" type="text" placeholder="Search history…">
+    </div>
+    <div class="hist-title">History</div>
+    <div id="hist-list"></div>
+  </div>
+
+  <!-- admin panel -->
+  <div id="admin-panel">
+
+    <!-- admin access warning (shown when identity lacks is_admin) -->
+    <div id="admin-access-warn" style="display:none;margin-bottom:16px;padding:10px 14px;
+      border:1px solid var(--warn);border-radius:8px;background:color-mix(in srgb,var(--warn) 10%,transparent);
+      font-size:.82rem;color:var(--warn);line-height:1.5;">
+      <strong>⚠ Admin access not configured.</strong>
+      File management routes require <code>x-is-admin: true</code> and a valid <code>x-internal-token</code>.
+      <a href="#" id="warn-fix-link" style="color:var(--accent);margin-left:4px;">Open identity settings →</a>
+    </div>
+
+    <!-- upload -->
+    <div class="admin-section">
+      <div class="admin-section-title">Upload Documents</div>
+      <div class="upload-zone" id="upload-zone">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <strong>Drag &amp; drop files here</strong><br>
+        or click to browse — PDF, DOCX, TXT, etc.
+        <input type="file" id="upload-file-input" multiple accept=".pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.pptx">
+      </div>
+      <!-- upload options — all POST /files/ query parameters -->
+      <div class="upload-options">
+        <div class="uo-field">
+          <label class="uo-label" for="upload-lang">Language <span style="color:var(--danger)">*</span></label>
+          <select id="upload-lang">
+            <option value="en" selected>English (en)</option>
+            <option value="ar">Arabic (ar)</option>
+            <option value="mixed">Mixed / Bilingual</option>
+          </select>
+          <span class="uo-hint">Determines which vector collection gets the chunks</span>
+        </div>
+        <div class="uo-field">
+          <label class="uo-label" for="upload-version-label">Version Label</label>
+          <input id="upload-version-label" type="text" placeholder="e.g. 3.2, 2024, draft-1"
+            pattern="^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$" title="Letters, digits, . _ - only; max 50 chars">
+          <span class="uo-hint">Letters, digits, . _ - · auto-detected from filename if omitted</span>
+        </div>
+        <div class="uo-field">
+          <label class="uo-label" for="upload-doc-key">Document Key</label>
+          <input id="upload-doc-key" type="text" placeholder="e.g. info-sec-policy (optional)">
+          <span class="uo-hint">Override the document identity key (auto-extracted from filename)</span>
+        </div>
+        <div class="uo-field">
+          <label class="uo-label" for="upload-effective-date">Effective Date</label>
+          <input id="upload-effective-date" type="date">
+          <span class="uo-hint">When this version takes effect (YYYY-MM-DD)</span>
+        </div>
+        <div class="uo-field full">
+          <div class="uo-check-row">
+            <input id="upload-allow-dup" type="checkbox">
+            <label class="uo-label" for="upload-allow-dup" style="cursor:pointer;">Allow duplicate
+              <span class="uo-hint" style="margin-left:4px;">— upload even if same content already exists</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="upload-progress" id="upload-progress"><div class="upload-progress-bar" id="upload-progress-bar"></div></div>
+      <div id="upload-status" style="font-size:.82rem;margin-top:8px;color:var(--muted);"></div>
+    </div>
+
+    <!-- file list -->
+    <div class="admin-section">
+      <div class="admin-section-title">
+        Knowledge Base Files
+        <div class="section-actions">
+          <button class="sm-btn" id="btn-refresh-files">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            Refresh
+          </button>
+        </div>
+      </div>
+      <div class="files-toolbar">
+        <input type="text" id="files-search" placeholder="Search by name…">
+        <select id="files-status-filter">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="indexed">Indexed</option>
+          <option value="pending">Pending</option>
+          <option value="failed">Failed</option>
+          <option value="disabled">Disabled</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </div>
+      <div id="files-load-err" class="admin-load-err" hidden></div>
+      <div class="files-table-wrap">
+        <table class="files-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Language</th>
+              <th>Version</th>
+              <th>Status</th>
+              <th>Uploaded</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="files-tbody"></tbody>
+        </table>
+        <div class="files-empty" id="files-empty" hidden>No files found.</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- typing / stage status -->
+  <div id="status" hidden></div>
+
+  <!-- suggested follow-ups -->
+  <div id="suggestions"></div>
+
+  <!-- chat settings: language + version scope -->
+  <div id="chat-settings-bar">
+    <span class="settings-label">Language:</span>
+    <div class="lang-toggle">
+      <button class="lang-opt" data-lang="">Auto</button>
+      <button class="lang-opt" data-lang="en">EN</button>
+      <button class="lang-opt" data-lang="ar">AR</button>
+    </div>
+    <span class="settings-label" style="margin-left:6px;">Version:</span>
+    <input id="version-scope-input" type="text" placeholder="all versions" title="Filter answers to a specific document version">
+  </div>
+
+  <!-- input -->
+  <div id="input-bar">
+    <textarea id="msg-input" placeholder="Type your message…" rows="1" dir="auto"></textarea>
+    <button id="send-btn">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21 23 12 2 3v7l15 2-15 2z"/></svg>
+    </button>
+  </div>
+
+</div>
+
+<div id="toast"></div>
+
+<!-- ═══ SCRIPT ════════════════════════════════════════════════════════════════ -->
+<script>
+// ── CONFIG ── change BASE_URL to your API's origin if it differs from this page ──
+const BASE_URL = "http://chatbot-api.apps.dda-desc-az1-01.desccii.local";
+const ROUTES = {
+  chat:     `${BASE_URL}/chat`,
+  stream:   `${BASE_URL}/chat/stream`,
+  me:       `${BASE_URL}/chat/me`,
+  auth:     `${BASE_URL}/auth/authenticate`,
+  history:  `${BASE_URL}/chat/history`,
+  sessions: `${BASE_URL}/chat/session`,
+  feedback: (id) => `${BASE_URL}/chat/history/${id}/feedback`,
+};
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MAX_HISTORY = 10;
+const GROUNDING_DELAY_MS = 6000;
+
+// ── state ──────────────────────────────────────────────────────────────────
+let messages       = [];
+let conversationId = null;
+let isStreaming    = false;
+let showTimings    = loadPref("showTimings", false);
+let token          = loadPref("authToken", null);
+let userName       = loadPref("user", null);
+let activeTab      = "chat";
+let feedbackState  = {};
+let groundingState = {};
+let commentBoxFor  = null;
+let histSessions   = [];
+let suggestions    = [];
+let chatLang       = loadPref("chatLang", "");
+let versionScope   = loadPref("versionScope", "");
+
+// ── elements ───────────────────────────────────────────────────────────────
+const $chat        = document.getElementById("chat-panel");
+const $hist        = document.getElementById("history-panel");
+const $status      = document.getElementById("status");
+const $sugg        = document.getElementById("suggestions");
+const $input       = document.getElementById("msg-input");
+const $sendBtn     = document.getElementById("send-btn");
+const $authGate    = document.getElementById("auth-gate");
+const $authEmail   = document.getElementById("auth-email");
+const $authPass    = document.getElementById("auth-password");
+const $authBtn     = document.getElementById("auth-btn");
+const $authErr     = document.getElementById("auth-err");
+const $identityGate= document.getElementById("identity-gate");
+const $idUserId    = document.getElementById("id-user-id");
+const $idEntityId      = document.getElementById("id-entity-id");
+const $idInternalToken = document.getElementById("id-internal-token");
+const $idTenantId  = document.getElementById("id-tenant-id");
+const $idUserType  = document.getElementById("id-user-type");
+const $idIsAdmin   = document.getElementById("id-is-admin");
+const $identityBtn = document.getElementById("identity-btn");
+const $identityErr = document.getElementById("identity-err");
+const $toast       = document.getElementById("toast");
+const $exportMenu  = document.getElementById("export-menu");
+
+// ── helpers ────────────────────────────────────────────────────────────────
+function loadPref(k, def) {
+  try { const v = localStorage.getItem("chatbot." + k); return v === null ? def : JSON.parse(v); }
+  catch { return def; }
+}
+function savePref(k, v) {
+  try { localStorage.setItem("chatbot." + k, JSON.stringify(v)); } catch {}
+}
+
+// ── user identity (tenant context headers) ─────────────────────────────────
+function loadIdentity() {
+  return loadPref("identity", null);
+}
+function saveIdentity(id) {
+  savePref("identity", id);
+  updateIdentityBadge(id);
+}
+
+function tenantHeaders() {
+  const id = loadIdentity();
+  if (!id || !id.user_id) return {};
+  const h = {
+    "x-user-id":   id.user_id,
+    "x-user-type": id.user_type || "user",
+    "x-is-admin":  String(id.is_admin === true ? "true" : "false"),
+  };
+  if (id.entity_id) h["x-entity-id"] = id.entity_id;
+  if (id.tenant_id) h["x-tenant-id"] = id.tenant_id;
+  if (id.internal_token) h["x-internal-token"] = id.internal_token;
+  return h;
+}
+
+function authHeaders() {
+  const h = { ...tenantHeaders() };
+  if (token) h["Authorization"] = `Bearer ${token}`;
+  return h;
+}
+
+function updateIdentityBadge(id) {
+  const dot   = document.getElementById("identity-dot");
+  const label = document.getElementById("identity-label");
+  if (!id || !id.user_id) {
+    dot.className   = "dot unset";
+    label.textContent = "No identity";
+  } else {
+    dot.className   = "dot";
+    // Show truncated user_id for recognition
+    const short = id.user_id.length > 12 ? id.user_id.slice(0, 8) + "…" : id.user_id;
+    label.textContent = short;
+  }
+}
+
+function showIdentityGate(visible) {
+  $identityGate.classList.toggle("on", visible);
+  if (visible) {
+    const id = loadIdentity();
+    if (id) {
+      $idUserId.value    = id.user_id    || "";
+      $idEntityId.value      = id.entity_id      || "";
+      $idTenantId.value      = id.tenant_id      || "";
+      $idUserType.value      = id.user_type       || "user";
+      $idIsAdmin.checked     = !!id.is_admin;
+      $idInternalToken.value = id.internal_token  || "";
+    }
+    $idUserId.focus();
+  }
+}
+
+function setIdentityError(msg) {
+  $identityErr.textContent = msg;
+  $identityErr.hidden = !msg;
+}
+
+$identityBtn.addEventListener("click", () => {
+  const userId = $idUserId.value.trim();
+  if (!userId) { setIdentityError("User ID is required."); return; }
+  const id = {
+    user_id:        userId,
+    entity_id:      $idEntityId.value.trim()      || "",
+    tenant_id:      $idTenantId.value.trim()      || "",
+    user_type:      $idUserType.value              || "user",
+    is_admin:       $idIsAdmin.checked,
+    internal_token: $idInternalToken.value.trim() || "",
+  };
+  saveIdentity(id);
+  showIdentityGate(false);
+  setIdentityError("");
+  showToast("Identity saved.");
+  // refresh admin warning if admin tab is active
+  const warn = document.getElementById("admin-access-warn");
+  if (warn && activeTab === "admin") {
+    warn.style.display = (!id.is_admin || !id.internal_token) ? "" : "none";
+  }
+});
+
+$idUserId.addEventListener("keydown", e => { if (e.key === "Enter") $identityBtn.click(); });
+
+document.getElementById("identity-badge").addEventListener("click", () => showIdentityGate(true));
+
+// ── initial identity check ──────────────────────────────────────────────────
+(function checkIdentityOnLoad() {
+  const id = loadIdentity();
+  updateIdentityBadge(id);
+  // Show the gate on first launch (no user_id set and no JWT token)
+  if (!id?.user_id && !token) {
+    showIdentityGate(true);
+  }
+})();
+
+let toastTimer;
+function showToast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $toast.classList.remove("show"), 2400);
+}
+
+function marked_html(text) {
+  try { return marked.parse(text, { breaks: true, gfm: true }); }
+  catch { return text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+}
+
+function seconds(ms) { return (ms / 1000).toFixed(1) + "s"; }
+function describeTiming({ totalMs, firstWordMs, server }) {
+  const parts = [`Answered in ${seconds(totalMs)}`];
+  if (firstWordMs != null) parts.push(`first words after ${seconds(firstWordMs)}`);
+  if (server) {
+    const stages = [
+      ["understanding", server.rephrase_ms],
+      ["search",        server.retrieve_ms],
+      ["reranking",     server.rerank_ms],
+      ["writing",       server.generate_ms],
+      ["translation",   server.translate_ms],
+      ["links",         server.linkify_ms],
+    ].filter(([, ms]) => ms != null && ms >= 50)
+     .map(([l, ms]) => `${l} ${seconds(ms)}`);
+    if (stages.length) parts.push(stages.join(", "));
+    if (server.total_ms != null)
+      parts.push(`network ${seconds(Math.max(0, totalMs - server.total_ms))}`);
+  }
+  return parts.join(" · ");
+}
+
+function stageText(stage) {
+  const map = {
+    rephrasing: "Understanding the question…",
+    retrieving: "Searching…",
+    reranking:  "Ranking results…",
+    generating: "Writing the answer…",
+    finalising: "Finishing up…",
+  };
+  return map[stage] || "Thinking…";
+}
+
+// ── citation link interception ─────────────────────────────────────────────
+// Citation links that point back to the API need auth headers injected.
+// A plain browser navigation (window.open / anchor click) cannot carry custom
+// headers, so we fetch() the download with headers and hand the blob to the
+// browser's download mechanism instead.
+function isSameOriginLink(href) {
+  if (!href) return false;
+  try {
+    const url = new URL(href, window.location.href);
+    const base = new URL(BASE_URL);
+    return url.hostname === base.hostname;
+  } catch { return false; }
+}
+
+$chat.addEventListener("click", async (e) => {
+  const anchor = e.target.closest("a");
+  if (!anchor) return;
+  const href = anchor.getAttribute("href");
+  if (!href) return;
+
+  // Let external (pre-signed storage) links open normally in a new tab.
+  if (!isSameOriginLink(href)) return;
+
+  // This is an API link (e.g. /files/download-by-name) — fetch with headers.
+  e.preventDefault();
+  const fileName = anchor.title || anchor.textContent.trim() || "download";
+  showToast("Downloading…");
+  try {
+    const res = await fetch(href, { headers: authHeaders() });
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (!res.ok) { showToast(`Download failed (${res.status}).`); return; }
+    const blob = await res.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    // Try to derive a filename: Content-Disposition > link title > anchor text
+    const cd = res.headers.get("content-disposition") || "";
+    const cdMatch = cd.match(/filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)/i);
+    a.download = cdMatch ? decodeURIComponent(cdMatch[1].trim()) : fileName;
+    a.href = url;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    showToast("Download started.");
+  } catch {
+    showToast("Download failed — check your connection.");
+  }
+});
+
+// ── render ─────────────────────────────────────────────────────────────────
+function renderAll() {
+  $chat.innerHTML = "";
+  for (let i = 0; i < messages.length; i++) renderMessage(i);
+}
+
+function renderMessage(idx) {
+  const msg = messages[idx];
+  const existing = $chat.querySelector(`[data-idx="${idx}"]`);
+  if (existing) { updateBubble(existing, msg); return; }
+
+  const row = document.createElement("div");
+  row.className = `msg-row ${msg.sender === "user" ? "user" : "bot"}`;
+  row.dataset.idx = idx;
+
+  const wrap = document.createElement("div");
+  wrap.className = "bubble-wrap";
+
+  const avatar = document.createElement("div");
+  avatar.className = "avatar";
+  avatar.innerHTML = msg.sender === "user"
+    ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`
+    : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/><circle cx="12" cy="16" r="1" fill="currentColor"/></svg>`;
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.dataset.bubbleIdx = idx;
+  updateBubble(bubble, msg);
+
+  wrap.append(avatar, bubble);
+  row.append(wrap);
+  $chat.append(row);
+}
+
+// Post-process citation anchors rendered by the backend: mark them with
+// data-citation so the CSS pill style applies, and add a download icon.
+function decorateCitations(bubble) {
+  bubble.querySelectorAll("a[target='_blank']").forEach(a => {
+    const href = a.getAttribute("href") || "";
+    // Only mark links that go to the API download endpoint or storage.
+    if (!href.startsWith("javascript") && href.length > 1) {
+      a.setAttribute("data-citation", "1");
+      // Prepend a small download/document icon if not already there
+      if (!a.querySelector("svg")) {
+        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("width", "10"); icon.setAttribute("height", "10");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        icon.setAttribute("fill", "none");
+        icon.setAttribute("stroke", "currentColor");
+        icon.setAttribute("stroke-width", "2");
+        icon.innerHTML = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>';
+        a.prepend(icon);
+      }
+    }
+  });
+}
+
+function updateBubble(el, msg) {
+  const bubble = el.classList.contains("bubble") ? el : el.querySelector(".bubble");
+  if (!bubble) return;
+
+  const idx = parseInt(bubble.dataset.bubbleIdx ?? el.dataset.idx ?? "-1");
+
+  if (msg.sender === "bot" || msg.sender === "assistant") {
+    bubble.innerHTML = marked_html(msg.text || "");
+    decorateCitations(bubble);
+    const fbRow = renderFeedback(msg, idx);
+    if (fbRow) bubble.append(fbRow);
+    if (showTimings && msg.timing) {
+      const t = document.createElement("div");
+      t.className = "timing";
+      t.textContent = describeTiming(msg.timing);
+      bubble.append(t);
+    }
+  } else {
+    bubble.textContent = msg.text;
+  }
+}
+
+function renderFeedback(msg, idx) {
+  if (!msg.historyId) return null;
+  const id = msg.historyId;
+  const fb = feedbackState[id];
+  const gr = groundingState[id];
+
+  const row = document.createElement("div");
+  row.className = "fb-row";
+  row.dataset.fbId = id;
+
+  const up = document.createElement("button");
+  up.className = "fb-btn" + (fb?.rating === "positive" ? " good" : "");
+  up.title = "Good response";
+  up.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="${fb?.rating==="positive"?"currentColor":"none"}" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>`;
+  up.addEventListener("click", () => submitFeedback(id, "positive"));
+
+  const dn = document.createElement("button");
+  dn.className = "fb-btn" + (fb?.rating === "negative" ? " bad" : "");
+  dn.title = "Bad response";
+  dn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="${fb?.rating==="negative"?"currentColor":"none"}" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3H10z"/><path d="M17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>`;
+  dn.addEventListener("click", () => {
+    void submitFeedback(id, "negative");
+    commentBoxFor = id;
+    refreshMessages();
+  });
+
+  row.append(up, dn);
+
+  if (gr) {
+    const warn = document.createElement("span");
+    warn.className = "grounding";
+    warn.title = gr.detail || "AI can make mistakes";
+    warn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Verify`;
+    row.append(warn);
+  }
+
+  if (commentBoxFor === id) {
+    const cRow = document.createElement("div");
+    cRow.className = "comment-row";
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.placeholder = "What went wrong? (optional)";
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submitComment(id, inp.value); } });
+    const okBtn = document.createElement("button");
+    okBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21 23 12 2 3v7l15 2-15 2z"/></svg>`;
+    okBtn.addEventListener("click", () => submitComment(id, inp.value));
+    const xBtn = document.createElement("button");
+    xBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+    xBtn.addEventListener("click", () => { commentBoxFor = null; refreshMessages(); });
+    cRow.append(inp, okBtn, xBtn);
+    const frag = document.createDocumentFragment();
+    frag.append(row, cRow);
+    return frag;
+  }
+
+  return row;
+}
+
+function refreshMessages() {
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if ((msg.sender === "bot" || msg.sender === "assistant") && msg.historyId) {
+      const row = $chat.querySelector(`[data-idx="${i}"]`);
+      if (row) {
+        const bubble = row.querySelector(".bubble");
+        if (bubble) updateBubble(bubble, msg);
+      }
+    }
+  }
+}
+
+let stickToBottom = true;
+$chat.addEventListener("scroll", () => {
+  stickToBottom = $chat.scrollHeight - $chat.scrollTop - $chat.clientHeight < 80;
+});
+function scrollIfStuck() {
+  if (stickToBottom) $chat.scrollTop = $chat.scrollHeight;
+}
+
+// ── auth ────────────────────────────────────────────────────────────────────
+function showAuthGate(visible) {
+  $authGate.classList.toggle("on", visible);
+}
+function setAuthError(msg) {
+  $authErr.textContent = msg;
+  $authErr.hidden = !msg;
+}
+
+$authBtn.addEventListener("click", doLogin);
+[$authEmail, $authPass].forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); }));
+
+async function doLogin() {
+  const email = $authEmail.value.trim();
+  const pass  = $authPass.value;
+  if (!email || !pass) { setAuthError("Enter email and password."); return; }
+  $authBtn.disabled = true;
+  setAuthError("");
+  try {
+    const res = await fetch(ROUTES.auth, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: email, password: pass }),
+    });
+    if (!res.ok) { setAuthError(res.status === 401 ? "Incorrect credentials." : "Login failed."); return; }
+    const data = await res.json();
+    token = data.access_token || data.token || null;
+    if (!token) { setAuthError("Login failed — no token returned."); return; }
+    savePref("authToken", token);
+    if (data.user || email) { userName = data.user || email; savePref("user", userName); }
+    showAuthGate(false);
+  } catch {
+    setAuthError("Could not reach the server.");
+  } finally {
+    $authBtn.disabled = false;
+  }
+}
+
+function handleUnauthorized() {
+  token = null; savePref("authToken", null);
+  showAuthGate(true);
+}
+
+// Check auth on load.
+// - 200 → already authenticated, grab username.
+// - 401 + JWT token present → token expired, show login gate.
+// - 401 + no JWT token   → DISABLE_AUTH mode, bad/missing identity headers; show identity gate.
+// - 503 / network error  → service unreachable, identity gate still handles isolation.
+(async () => {
+  if (!ROUTES.me) return;
+  try {
+    const res = await fetch(ROUTES.me, { headers: authHeaders() });
+    if (res.status === 401) {
+      if (token) showAuthGate(true);       // JWT expired — re-login
+      else       showIdentityGate(true);   // embedded mode — fix identity/token
+      return;
+    }
+    if (res.status === 200) {
+      try {
+        const d = await res.json();
+        if (d.username || d.email) { userName = d.username || d.email; savePref("user", userName); }
+      } catch {}
+    }
+  } catch {}
+})();
+
+// ── streaming ──────────────────────────────────────────────────────────────
+async function streamChat(url, payload, handlers) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+  } catch { return false; }
+
+  if (res.status === 401) { handlers.onUnauthorized?.(); return true; }
+  if (!res.ok || !res.body) return false;
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+
+  const dispatch = (frame) => {
+    let event = "message";
+    const dataLines = [];
+    for (const line of frame.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) return;
+    let data;
+    try { data = JSON.parse(dataLines.join("\n")); } catch { return; }
+    switch (event) {
+      case "meta":  handlers.onMeta?.(data); break;
+      case "stage": handlers.onStage?.(data.stage); break;
+      case "delta": handlers.onDelta?.(data.text ?? ""); break;
+      case "done":  handlers.onDone?.(data); break;
+      case "error": handlers.onError?.(data.detail, "failed"); break;
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let b = buf.indexOf("\n\n");
+      while (b !== -1) { dispatch(buf.slice(0, b)); buf = buf.slice(b + 2); b = buf.indexOf("\n\n"); }
+    }
+    if (buf.trim()) dispatch(buf);
+  } catch (err) {
+    if (err?.name !== "AbortError") handlers.onError?.(undefined, "interrupted");
+  } finally { reader.releaseLock(); }
+  return true;
+}
+
+// ── send ────────────────────────────────────────────────────────────────────
+async function handleSend(overrideText) {
+  const text = (typeof overrideText === "string" ? overrideText : $input.value).trim();
+  if (!text || isStreaming) return;
+  stickToBottom = true;
+
+  const startedAt = performance.now();
+  let firstWordAt;
+
+  const history = messages.slice(-MAX_HISTORY).map(m => ({
+    role: m.sender === "user" ? "user" : "assistant",
+    content: m.text,
+  }));
+
+  messages.push({ sender: "user", text });
+  $input.value = "";
+  autoResizeInput();
+  setSuggestions([]);
+  isStreaming = true;
+  updateSendBtn();
+  document.getElementById("btn-export").disabled = false;
+
+  renderMessage(messages.length - 1);
+  scrollIfStuck();
+
+  const payload = {
+    conversation_id: conversationId,
+    local_hour: new Date().getHours(),
+    chat: [...history, { role: "user", content: text }],
+  };
+  if (chatLang)    payload.document_language = chatLang;
+  if (versionScope) payload.version_scope    = versionScope;
+
+  let accumulated = "";
+  let hasBubble = false;
+  let botIdx = -1;
+
+  function writeBotMsg(newText, timing, historyId) {
+    if (!hasBubble) {
+      messages.push({ sender: "bot", text: newText, timing, historyId });
+      botIdx = messages.length - 1;
+      hasBubble = true;
+      renderMessage(botIdx);
+    } else {
+      messages[botIdx] = { ...messages[botIdx], text: newText, ...(timing ? { timing } : {}), ...(historyId ? { historyId } : {}) };
+      const row = $chat.querySelector(`[data-idx="${botIdx}"]`);
+      if (row) updateBubble(row, messages[botIdx]);
+    }
+    scrollIfStuck();
+  }
+
+  function finishTiming(server) {
+    return {
+      totalMs: Math.round(performance.now() - startedAt),
+      firstWordMs: firstWordAt != null ? Math.round(firstWordAt - startedAt) : undefined,
+      server,
+    };
+  }
+
+  setStatus(null, true);
+
+  try {
+    const streamed = await streamChat(ROUTES.stream, payload, {
+      onMeta:  (m)   => { if (m?.conversation_id) conversationId = m.conversation_id; },
+      onStage: (s)   => setStatus(stageText(s)),
+      onDelta: (t)   => {
+        if (firstWordAt == null) firstWordAt = performance.now();
+        accumulated += t;
+        writeBotMsg(accumulated);
+      },
+      onDone: (d) => {
+        if (d?.conversation_id) conversationId = d.conversation_id;
+        writeBotMsg(
+          d?.response || accumulated || "No response.",
+          finishTiming(d?.timings),
+          d?.history_id,
+        );
+        if (d?.history_id) pollGrounding(d.history_id);
+        if (d?.suggested_questions?.length) setSuggestions(d.suggested_questions);
+      },
+      onError: (detail, reason) => {
+        if (detail) console.error("Stream error:", detail);
+        const notice = reason === "interrupted"
+          ? "Connection interrupted."
+          : "Could not get an answer. Please try again.";
+        writeBotMsg(accumulated ? `${accumulated}\n\n${notice}` : notice);
+      },
+      onUnauthorized: handleUnauthorized,
+    });
+
+    if (!streamed) {
+      setStatus("Waiting for response…");
+      const res = await fetch(ROUTES.chat, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.conversation_id) conversationId = data.conversation_id;
+      writeBotMsg(data?.response || "No response.", finishTiming(data?.timings), data?.history_id);
+      if (data?.history_id) pollGrounding(data.history_id);
+      if (data?.suggested_questions?.length) setSuggestions(data.suggested_questions);
+    }
+  } catch (err) {
+    if (err?.status === 401 || err?.response?.status === 401) {
+      handleUnauthorized();
+    } else {
+      console.error("Send error:", err);
+      writeBotMsg("Something went wrong. Please try again.");
+    }
+  } finally {
+    isStreaming = false;
+    setStatus(null);
+    updateSendBtn();
+  }
+}
+
+// ── grounding poll ──────────────────────────────────────────────────────────
+function pollGrounding(historyId) {
+  setTimeout(async () => {
+    try {
+      const res = await fetch(`${ROUTES.history}?id=${historyId}&page_size=1`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      const row = data?.[0];
+      if (row?.grounding_verdict && row.grounding_verdict !== "grounded") {
+        groundingState[historyId] = { verdict: row.grounding_verdict, detail: row.grounding_detail };
+        refreshMessages();
+      }
+    } catch {}
+  }, GROUNDING_DELAY_MS);
+}
+
+// ── feedback ────────────────────────────────────────────────────────────────
+async function submitFeedback(historyId, rating, comment) {
+  const body = comment ? { rating, comment } : { rating };
+  try {
+    const res = await fetch(ROUTES.feedback(historyId), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) { handleUnauthorized(); return; }
+    feedbackState[historyId] = { rating, comment };
+    refreshMessages();
+  } catch { showToast("Could not record feedback."); }
+}
+
+function submitComment(historyId, text) {
+  commentBoxFor = null;
+  const comment = text.trim();
+  if (comment) void submitFeedback(historyId, "negative", comment);
+  refreshMessages();
+}
+
+// ── history ─────────────────────────────────────────────────────────────────
+function switchTab(tab) {
+  activeTab = tab;
+  const isChat    = tab === "chat";
+  const isHistory = tab === "history";
+  const isAdmin   = tab === "admin";
+
+  document.getElementById("chat-panel").style.display    = isChat ? "" : "none";
+  document.getElementById("history-panel").classList.toggle("active", isHistory);
+  document.getElementById("status").hidden               = !isChat;
+  document.getElementById("suggestions").className       = isChat && suggestions.length ? "has-chips" : "";
+  document.getElementById("chat-settings-bar").style.display = isChat ? "" : "none";
+  document.getElementById("input-bar").style.display     = isChat ? "" : "none";
+  document.getElementById("tab-chat-btn").classList.toggle("active", isChat);
+
+  const adminPanel = document.getElementById("admin-panel");
+  if (adminPanel) adminPanel.classList.toggle("active", isAdmin);
+  const adminBtn = document.getElementById("tab-admin-btn");
+  if (adminBtn) adminBtn.classList.toggle("active", isAdmin);
+  if (isAdmin) {
+    const id = loadIdentity();
+    const warn = document.getElementById("admin-access-warn");
+    if (warn) {
+      const needsWarn = !id?.is_admin || !id?.internal_token;
+      warn.style.display = needsWarn ? "" : "none";
+      const fixLink = warn.querySelector("#warn-fix-link");
+      if (fixLink) fixLink.onclick = e => { e.preventDefault(); showIdentityGate(true); };
+    }
+    if (allFiles.length === 0) loadFiles();
+  }
+}
+
+async function fetchSessions() {
+  const res = await fetch(`${ROUTES.sessions}?page_size=100&is_active=true`, { headers: authHeaders() });
+  if (res.status === 401) { handleUnauthorized(); throw new Error("401"); }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = await res.json();
+  return Array.isArray(json) ? json : (json.data ?? []);
+}
+
+document.getElementById("btn-history").addEventListener("click", async () => {
+  switchTab("history");
+  try {
+    histSessions = await fetchSessions();
+    renderHistoryList(histSessions);
+  } catch {}
+});
+
+function renderHistoryList(sessions) {
+  const q = document.getElementById("hist-search").value.toLowerCase();
+  const filtered = sessions.filter(s =>
+    !q || Object.values(s).join(" ").toLowerCase().includes(q)
+  );
+  const list = document.getElementById("hist-list");
+  list.innerHTML = "";
+  filtered.forEach(s => {
+    const item = document.createElement("div");
+    item.className = "hist-item";
+    item.innerHTML = `
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:2px;color:var(--dim)"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <div class="hist-item-text">
+        <div class="hist-item-name">${escHtml(s.name || s.title || `Conversation ${s.id}`)}</div>
+        ${s.created_on ? `<div class="hist-item-date">${new Date(s.created_on).toLocaleString()}</div>` : ""}
+      </div>`;
+    item.addEventListener("click", () => loadSession(s.id));
+    list.append(item);
+  });
+}
+
+document.getElementById("hist-search").addEventListener("input", () => {
+  renderHistoryList(histSessions);
+});
+
+async function loadSession(id) {
+  conversationId = id;
+  switchTab("chat");
+  messages = [];
+  feedbackState = {};
+  groundingState = {};
+  $chat.innerHTML = "";
+  stickToBottom = true;
+
+  try {
+    const turns = await fetchAllTurns(id);
+    const rebuilt = turns.flatMap(turn => {
+      const user  = { sender: "user", text: turn.prompt || "" };
+      const reply = turn.response || (turn.error ? "Could not get an answer." : null);
+      if (!reply) return [user];
+      return [user, { sender: "bot", text: reply, historyId: turn.id }];
+    });
+    messages = rebuilt;
+
+    for (const turn of turns) {
+      if (turn?.id && turn?.grounding_verdict && turn.grounding_verdict !== "grounded") {
+        groundingState[turn.id] = { verdict: turn.grounding_verdict, detail: turn.grounding_detail };
+      }
+    }
+
+    renderAll();
+    scrollIfStuck();
+    document.getElementById("btn-export").disabled = messages.length === 0;
+  } catch (err) {
+    if (!String(err).includes("401")) showToast("Could not load this chat.");
+  }
+}
+
+async function fetchAllTurns(convId) {
+  const PAGE = 100;
+  const turns = [];
+  let page = 1;
+  for (;;) {
+    const res = await fetch(
+      `${ROUTES.history}?conversation_id=${convId}&page_number=${page}&page_size=${PAGE}`,
+      { headers: authHeaders() },
+    );
+    if (res.status === 401) { handleUnauthorized(); throw new Error("401"); }
+    if (!res.ok) break;
+    const json = await res.json();
+    const batch = Array.isArray(json) ? json : (json.data ?? []);
+    turns.push(...batch);
+    const total = json.total_records ?? turns.length;
+    if (turns.length >= total || !batch.length) break;
+    page++;
+  }
+  return turns.reverse();
+}
+
+// ── suggestions ─────────────────────────────────────────────────────────────
+function setSuggestions(qs) {
+  suggestions = qs || [];
+  $sugg.innerHTML = "";
+  $sugg.className = suggestions.length && activeTab === "chat" ? "has-chips" : "";
+  suggestions.forEach(q => {
+    const chip = document.createElement("button");
+    chip.className = "chip";
+    chip.textContent = q;
+    chip.addEventListener("click", () => handleSend(q));
+    $sugg.append(chip);
+  });
+}
+
+// ── status line ─────────────────────────────────────────────────────────────
+function setStatus(text, dots = false) {
+  if (!text && !dots) { $status.hidden = true; return; }
+  $status.hidden = false;
+  if (dots && !text) {
+    $status.innerHTML = `<span class="dots"><span></span><span></span><span></span></span>`;
+  } else {
+    $status.textContent = text || "";
+  }
+}
+
+// ── export ──────────────────────────────────────────────────────────────────
+function buildExportText() {
+  return messages.map(m =>
+    `[${m.sender === "user" ? "You" : "Assistant"}]\n${m.text}`
+  ).join("\n\n");
+}
+
+document.getElementById("btn-export").addEventListener("click", e => {
+  e.stopPropagation();
+  $exportMenu.classList.toggle("on");
+});
+
+document.getElementById("exp-clipboard").addEventListener("click", () => {
+  $exportMenu.classList.remove("on");
+  const text = buildExportText();
+  navigator.clipboard?.writeText(text).then(() => showToast("Copied to clipboard.")).catch(() => {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;top:-9999px;";
+    document.body.append(ta);
+    ta.select();
+    try { document.execCommand("copy"); showToast("Copied."); } catch { showToast("Copy failed — select manually."); }
+    ta.remove();
+  });
+});
+
+document.getElementById("exp-download").addEventListener("click", () => {
+  $exportMenu.classList.remove("on");
+  const text = buildExportText();
+  const blob = new Blob([text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `chat-${new Date().toISOString().slice(0,10)}.txt`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+document.addEventListener("click", e => {
+  if (!$exportMenu.contains(e.target) && e.target !== document.getElementById("btn-export"))
+    $exportMenu.classList.remove("on");
+});
+
+// ── timer toggle ─────────────────────────────────────────────────────────────
+function applyTimerToggle() {
+  const btn = document.getElementById("btn-timer");
+  btn.classList.toggle("on", showTimings);
+  btn.classList.toggle("dim", !showTimings);
+  btn.title = showTimings ? "Hide answer times" : "Show answer times";
+}
+document.getElementById("btn-timer").addEventListener("click", () => {
+  showTimings = !showTimings;
+  savePref("showTimings", showTimings);
+  applyTimerToggle();
+  renderAll();
+});
+applyTimerToggle();
+
+// ── chat language & version scope ─────────────────────────────────────────
+(function initChatSettings() {
+  document.querySelectorAll(".lang-opt").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.lang === chatLang);
+    btn.addEventListener("click", () => {
+      chatLang = btn.dataset.lang;
+      savePref("chatLang", chatLang);
+      document.querySelectorAll(".lang-opt").forEach(b =>
+        b.classList.toggle("active", b.dataset.lang === chatLang));
+    });
+  });
+  const verInput = document.getElementById("version-scope-input");
+  if (verInput) {
+    verInput.value = versionScope;
+    verInput.addEventListener("change", () => {
+      versionScope = verInput.value.trim();
+      savePref("versionScope", versionScope);
+    });
+  }
+})();
+
+// ── new chat ──────────────────────────────────────────────────────────────
+document.getElementById("btn-new").addEventListener("click", () => {
+  messages = [];
+  conversationId = null;
+  feedbackState = {};
+  groundingState = {};
+  setSuggestions([]);
+  $chat.innerHTML = "";
+  switchTab("chat");
+  document.getElementById("btn-export").disabled = true;
+});
+
+// ── tab button ────────────────────────────────────────────────────────────
+document.getElementById("tab-chat-btn").addEventListener("click", () => switchTab("chat"));
+
+// ── input ──────────────────────────────────────────────────────────────────
+function autoResizeInput() {
+  $input.style.height = "auto";
+  $input.style.height = Math.min($input.scrollHeight, 120) + "px";
+}
+$input.addEventListener("input", autoResizeInput);
+$input.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    handleSend();
+  }
+});
+document.getElementById("send-btn").addEventListener("click", () => handleSend());
+
+function updateSendBtn() {
+  $sendBtn.disabled = isStreaming;
+}
+
+// ── utilities ─────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+if (typeof marked !== "undefined") {
+  marked.setOptions({ breaks: true, gfm: true });
+}
+
+// ── ADMIN ────────────────────────────────────────────────────────────────────
+const ADMIN_ROUTES = {
+  files:       `${BASE_URL}/files/`,
+  file:        (id) => `${BASE_URL}/files/${id}`,
+  reindex:     (id) => `${BASE_URL}/files/${id}/reindex`,
+  status:      (id) => `${BASE_URL}/files/${id}/status`,
+  versions:    (id) => `${BASE_URL}/files/${id}/versions`,
+  mongoStatus: (id) => `${BASE_URL}/admin/files/${id}/mongo-status`,
+};
+
+let allFiles = [];
+
+document.getElementById("tab-admin-btn").addEventListener("click", () => switchTab("admin"));
+
+function showAdminAccessError(errEl, detail) {
+  errEl.innerHTML = `<strong>403 Forbidden</strong> — admin access required.<br>
+    Open <a href="#" id="fix-identity-link" style="color:var(--accent)">identity settings</a> and enable
+    <em>Is admin</em> + set the <em>Internal Token</em> that matches
+    <code>INTERNAL_API_SECRET</code> in <code>01-secrets.yaml</code>.
+    ${detail ? `<br><small style="color:var(--muted)">${escHtml(detail)}</small>` : ""}`;
+  errEl.hidden = false;
+  document.getElementById("files-tbody").innerHTML = "";
+  errEl.querySelector("#fix-identity-link")?.addEventListener("click", e => {
+    e.preventDefault();
+    showIdentityGate(true);
+  });
+}
+
+async function loadFiles() {
+  const err = document.getElementById("files-load-err");
+  err.hidden = true;
+  document.getElementById("files-empty").hidden = true;
+  document.getElementById("files-tbody").innerHTML =
+    `<tr><td colspan="6" style="padding:20px;text-align:center;color:var(--muted)">Loading…</td></tr>`;
+  try {
+    const res = await fetch(ADMIN_ROUTES.files, { headers: authHeaders() });
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (res.status === 403) {
+      const body = await res.json().catch(() => ({}));
+      showAdminAccessError(err, body.detail);
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    allFiles = Array.isArray(data) ? data : (data.data ?? []);
+    renderFilesTable();
+  } catch (e) {
+    err.textContent = `Failed to load files: ${e.message}`;
+    err.hidden = false;
+    document.getElementById("files-tbody").innerHTML = "";
+  }
+}
+
+function renderFilesTable() {
+  const q     = document.getElementById("files-search").value.toLowerCase();
+  const filt  = document.getElementById("files-status-filter").value.toLowerCase();
+  const tbody = document.getElementById("files-tbody");
+  const empty = document.getElementById("files-empty");
+
+  const rows = allFiles.filter(f => {
+    const name   = (f.original_name || f.file_name || f.name || "").toLowerCase();
+    const status = (f.lifecycle_status || f.status || "").toLowerCase();
+    return (!q || name.includes(q)) && (!filt || status === filt);
+  });
+
+  tbody.innerHTML = "";
+  empty.hidden = rows.length > 0;
+
+  rows.forEach(f => {
+    const id        = f.id ?? f.file_id;
+    const name      = f.original_name || f.file_name || f.name || `File ${id}`;
+    const lang      = f.document_language || f.language || "—";
+    const verLabel  = f.version_label || "";
+    const verNo     = f.version_number != null ? `#${f.version_number}` : "";
+    const isLatest  = f.is_latest !== false;
+    const verCell   = [verLabel, verNo].filter(Boolean).join(" ") || "—";
+    const latestTag = isLatest ? `<span class="status-badge active" style="font-size:.68rem;padding:1px 5px;margin-left:4px;">latest</span>` : "";
+    const lifecycle = (f.lifecycle_status || f.status || "ACTIVE").toUpperCase();
+    const proc      = (f.processing_status || "").toLowerCase();
+    const badge     = statusBadge(lifecycle.toLowerCase(), proc);
+    const date      = f.created_on ? new Date(f.created_on).toLocaleDateString() : "—";
+    const docKey    = f.document_key ? `<br><small style="color:var(--dim);font-size:.7rem">${escHtml(f.document_key)}</small>` : "";
+
+    const tr = document.createElement("tr");
+    tr.dataset.fileId = id;
+    tr.innerHTML = `
+      <td><span class="filename" title="${escHtml(name)}">${escHtml(name)}</span>${docKey}</td>
+      <td>${escHtml(lang)}</td>
+      <td>${escHtml(verCell)}${latestTag}</td>
+      <td>${badge}</td>
+      <td>${escHtml(date)}</td>
+      <td class="row-actions">
+        <select class="status-select" data-id="${id}" title="Change lifecycle status">
+          <option value="">Status…</option>
+          <option value="ACTIVE" ${lifecycle==="ACTIVE"?"selected":""}>Active</option>
+          <option value="DISABLE" ${lifecycle==="DISABLE"?"selected":""}>Disable</option>
+          <option value="INACTIVE" ${lifecycle==="INACTIVE"?"selected":""}>Inactive</option>
+        </select>
+        <button class="act-btn reindex" data-id="${id}" title="Re-parse and re-index">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          Reindex
+        </button>
+        <button class="act-btn reindex" data-id="${id}" data-action="mongo-check" title="Show MongoDB chunk counts across all collections">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          DB Check
+        </button>
+        <button class="act-btn del" data-id="${id}" data-name="${escHtml(name)}" title="Delete file">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+          Delete
+        </button>
+      </td>`;
+    tbody.append(tr);
+  });
+}
+
+function statusBadge(lifecycle, proc) {
+  if (proc === "failed") return `<span class="status-badge failed">Failed</span>`;
+  if (proc === "queued" || proc === "processing") return `<span class="status-badge pending">Processing</span>`;
+  const cls   = lifecycle || "unknown";
+  const label = lifecycle ? lifecycle.charAt(0).toUpperCase() + lifecycle.slice(1) : "Unknown";
+  return `<span class="status-badge ${cls}">${label}</span>`;
+}
+
+document.getElementById("files-search").addEventListener("input", renderFilesTable);
+document.getElementById("files-status-filter").addEventListener("change", renderFilesTable);
+document.getElementById("btn-refresh-files").addEventListener("click", loadFiles);
+
+// Status select change handler
+document.getElementById("files-tbody").addEventListener("change", async (e) => {
+  const sel = e.target.closest(".status-select");
+  if (!sel || !sel.value) return;
+  const id      = sel.dataset.id;
+  const newState = sel.value;
+  const prevVal  = sel.dataset.prev || "";
+  sel.disabled = true;
+  try {
+    const url = `${ADMIN_ROUTES.status(id)}?status_state=${encodeURIComponent(newState)}`;
+    const res = await fetch(url, { method: "PATCH", headers: authHeaders() });
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (res.status === 403) { showToast("Admin access required."); showIdentityGate(true); sel.value = prevVal; return; }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      showToast(`Status update failed: ${body.detail || res.status}`);
+      sel.value = prevVal;
+    } else {
+      const body = await res.json().catch(() => ({}));
+      sel.dataset.prev = newState;
+      const idx = allFiles.findIndex(f => (f.id ?? f.file_id) == id);
+      if (idx !== -1) {
+        allFiles[idx].lifecycle_status = newState;
+        allFiles[idx].status = newState;
+      }
+      if (body.mongo_note) {
+        showToast(`Status set to ${newState} — ⚠ ${body.mongo_note}`);
+        console.warn("PATCH status mongo_note:", body.mongo_note);
+      } else if (body.chunks_moved != null) {
+        showToast(`Status set to ${newState}. ${body.chunks_moved} chunk(s) moved.`);
+      } else {
+        showToast(`Status set to ${newState}.`);
+      }
+    }
+  } catch { showToast("Status update failed — check connection."); sel.value = prevVal; }
+  finally { sel.disabled = false; }
+});
+
+document.getElementById("files-tbody").addEventListener("click", async (e) => {
+  const reindexBtn = e.target.closest(".act-btn.reindex");
+  const delBtn     = e.target.closest(".act-btn.del");
+
+  const mongoCheckBtn = e.target.closest(".act-btn[data-action='mongo-check']");
+
+  if (mongoCheckBtn) {
+    const id = mongoCheckBtn.dataset.id;
+    mongoCheckBtn.disabled = true;
+    mongoCheckBtn.textContent = "…";
+    try {
+      const res = await fetch(ADMIN_ROUTES.mongoStatus(id), { headers: authHeaders() });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      const body = await res.json().catch(() => ({}));
+      const vsid = body.vector_store_file_id || "(null — not indexed)";
+      const cols = body.collections || {};
+      const colLines = Object.entries(cols).map(([c,n]) => `  ${c}: ${n} chunks`).join("\n");
+      const total = body.total_chunks ?? 0;
+      alert(
+        `File ${id} MongoDB Status\n\n` +
+        `vector_store_file_id: ${vsid}\n` +
+        `SQL language: ${body.sql_language ?? "?"} | is_active: ${body.sql_is_active ?? "?"}\n\n` +
+        `Total chunks: ${total}\n` +
+        (colLines ? `Collections:\n${colLines}` : "No chunks found in any collection.") +
+        `\n\n${body.note || ""}`
+      );
+    } catch (err) {
+      showToast(`DB check failed: ${err.message}`);
+    } finally {
+      mongoCheckBtn.disabled = false;
+      mongoCheckBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg> DB Check`;
+    }
+    return;
+  }
+
+  if (reindexBtn) {
+    const id = reindexBtn.dataset.id;
+    reindexBtn.disabled = true;
+    reindexBtn.textContent = "…";
+    try {
+      const res = await fetch(ADMIN_ROUTES.reindex(id), { method: "POST", headers: authHeaders() });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.status === 403) { showToast("Admin access required — check identity settings."); showIdentityGate(true); return; }
+      showToast(res.ok ? "Reindex queued." : `Reindex failed (${res.status}).`);
+    } catch { showToast("Reindex failed — check connection."); }
+    finally {
+      reindexBtn.disabled = false;
+      reindexBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Reindex`;
+    }
+  }
+
+  if (delBtn) {
+    const id   = delBtn.dataset.id;
+    const name = delBtn.dataset.name;
+    if (!confirm(`Delete "${name}"?\n\nThis removes the file and its vectors from the knowledge base.`)) return;
+    delBtn.disabled = true;
+    try {
+      const res = await fetch(ADMIN_ROUTES.file(id), { method: "DELETE", headers: authHeaders() });
+      if (res.status === 401) { handleUnauthorized(); return; }
+      if (res.status === 403) { showToast("Admin access required — check identity settings."); showIdentityGate(true); delBtn.disabled = false; return; }
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        allFiles = allFiles.filter(f => (f.id ?? f.file_id) != id);
+        renderFilesTable();
+        if (body.mongo_warning) {
+          showToast(`⚠ File deleted but MongoDB cleanup failed — chunks may still be searchable.`);
+          console.warn("DELETE mongo_warning:", body.mongo_warning);
+        } else if (body.chunks_deleted != null) {
+          showToast(`File deleted. ${body.chunks_deleted} chunk(s) removed from knowledge base.`);
+        } else {
+          showToast("File deleted.");
+        }
+      } else {
+        const body = await res.json().catch(() => ({}));
+        showToast(`Delete failed: ${body.detail || res.status}`);
+        delBtn.disabled = false;
+      }
+    } catch {
+      showToast("Delete failed — check connection.");
+      delBtn.disabled = false;
+    }
+  }
+});
+
+// ── upload ────────────────────────────────────────────────────────────────────
+const $uploadZone   = document.getElementById("upload-zone");
+const $uploadInput  = document.getElementById("upload-file-input");
+const $uploadProg   = document.getElementById("upload-progress");
+const $uploadBar    = document.getElementById("upload-progress-bar");
+const $uploadStatus = document.getElementById("upload-status");
+
+$uploadZone.addEventListener("click", () => $uploadInput.click());
+$uploadZone.addEventListener("dragover",  e => { e.preventDefault(); $uploadZone.classList.add("drag-over"); });
+$uploadZone.addEventListener("dragleave", () => $uploadZone.classList.remove("drag-over"));
+$uploadZone.addEventListener("drop", e => {
+  e.preventDefault();
+  $uploadZone.classList.remove("drag-over");
+  uploadFiles(e.dataTransfer.files);
+});
+$uploadInput.addEventListener("change", () => {
+  uploadFiles($uploadInput.files);
+  $uploadInput.value = "";
+});
+
+async function uploadFiles(fileList) {
+  if (!fileList?.length) return;
+  const files = Array.from(fileList);
+  $uploadProg.classList.add("active");
+  $uploadBar.style.width = "0%";
+  $uploadStatus.style.color = "var(--muted)";
+  $uploadStatus.textContent = `Uploading ${files.length} file(s)…`;
+
+  // All POST /files/ params are query params on the URL — only the files go in the multipart body.
+  const uploadLang   = document.getElementById("upload-lang")?.value || "en";
+  const uploadVer    = (document.getElementById("upload-version-label")?.value || "").trim();
+  const uploadDocKey = (document.getElementById("upload-doc-key")?.value || "").trim();
+  const uploadDate   = document.getElementById("upload-effective-date")?.value || "";
+  const allowDup     = document.getElementById("upload-allow-dup")?.checked || false;
+
+  const uploadUrl = new URL(ADMIN_ROUTES.files);
+  uploadUrl.searchParams.set("document_language", uploadLang);
+  if (uploadVer)    uploadUrl.searchParams.set("version_label", uploadVer);
+  if (uploadDocKey) uploadUrl.searchParams.set("document_key",  uploadDocKey);
+  if (uploadDate)   uploadUrl.searchParams.set("effective_date", uploadDate);
+  if (allowDup)     uploadUrl.searchParams.set("allow_duplicate", "true");
+
+  const fd = new FormData();
+  files.forEach(f => fd.append("files", f));
+
+  try {
+    let prog = 0;
+    const progTimer = setInterval(() => {
+      prog = Math.min(prog + 8, 85);
+      $uploadBar.style.width = prog + "%";
+    }, 180);
+
+    const res = await fetch(uploadUrl.toString(), {
+      method: "POST",
+      headers: authHeaders(),   // no Content-Type — browser sets multipart boundary
+      body: fd,
+    });
+
+    clearInterval(progTimer);
+    $uploadBar.style.width = "100%";
+
+    if (res.status === 401) { handleUnauthorized(); return; }
+    if (res.status === 403) {
+      const body = await res.json().catch(() => ({}));
+      $uploadStatus.style.color = "var(--danger)";
+      $uploadStatus.innerHTML = `<strong>403 Forbidden</strong> — admin access required.
+        <a href="#" id="upload-fix-link" style="color:var(--accent)">Open identity settings</a>
+        and enable <em>Is admin</em> + set <em>Internal Token</em>.
+        ${body.detail ? `<br><small>${escHtml(body.detail)}</small>` : ""}`;
+      document.getElementById("upload-fix-link")?.addEventListener("click", e => {
+        e.preventDefault(); showIdentityGate(true);
+      });
+      return;
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      $uploadStatus.style.color = "var(--danger)";
+      $uploadStatus.textContent = `Upload failed: ${body.detail || res.status}`;
+      return;
+    }
+
+    const created = await res.json();
+    const count = Array.isArray(created) ? created.length : 1;
+    $uploadStatus.style.color = "var(--success)";
+    $uploadStatus.textContent = `${count} file(s) uploaded. Indexing will start shortly.`;
+    showToast(`${count} file(s) uploaded.`);
+    await loadFiles();
+  } catch {
+    $uploadStatus.style.color = "var(--danger)";
+    $uploadStatus.textContent = "Upload failed — check connection.";
+  } finally {
+    setTimeout(() => {
+      $uploadProg.classList.remove("active");
+      $uploadBar.style.width = "0%";
+    }, 1200);
+  }
+}
+</script>
+</body>
+</html>

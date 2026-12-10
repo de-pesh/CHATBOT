@@ -2,7 +2,7 @@
 # About 190 MB, its own pod, so the parser image gains nothing. Internal only -
 # the server has no authentication, so no Route points at it (see
 # openshift/11-networkpolicy.yaml, which locks ingress to it down to
-# indexing-rpc-server only).
+# chatbot-service and kb-worker only).
 #
 # Point the parser at it with CONVERTER_URL in 02-configmap.yaml. Leave the
 # variable out and .doc / .ppt are refused unless the parser image has LibreOffice.

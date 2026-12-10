@@ -1,13 +1,5 @@
 """Backend-neutral file storage interface.
 
-Both services address the same store with the same path, which is what lets
-only paths - never payloads - cross the REST boundary to the compute service
-(Index, Delete, ParseFile). So this interface, and
-the `STORAGE_TYPE` that selects an implementation, must agree on both sides:
-`parsing-indexing-services-chatbot/app/services/storage/storage_service.py` is a copy of this file.
-They are separate images with no shared package, so the duplication is
-deliberate; change both together.
-
 Paths are store-relative and backend-agnostic ("chatbot-kb/abc123_report.pdf").
 A backend maps that onto whatever it actually uses - a blob name under a
 container, a path under a mounted volume - and is responsible for accepting

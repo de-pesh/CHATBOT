@@ -209,6 +209,20 @@ class MongoEmbeddingStore(VectorStore):
                 f"'{collection.name}' - hybrid search will fall back to "
                 f"vector-only until this is resolved. Details: {e}"
             )
+
+        # Compound index for neighbour-chunk expansion: fetch_neighbours queries by
+        # (source_file_id, chunk_index) in one round trip. Without this index the
+        # query does a collection scan on every chat turn when NEIGHBOUR_CHUNKS > 0.
+        try:
+            await collection.create_index(
+                [("metadata.source_file_id", 1), ("metadata.chunk_index", 1)],
+                name="neighbour_lookup",
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not ensure neighbour_lookup index on '{collection.name}': {e}"
+            )
+
         return True
 
     async def _ensure_vector_search_index(self, collection: motor.motor_asyncio.AsyncIOMotorCollection) -> bool:
@@ -333,6 +347,57 @@ class MongoEmbeddingStore(VectorStore):
             return None, 0
         logger.info(f"Inserted {len(result.inserted_ids)} of {len(valid_documents)} documents into '{collection.name}'.")
         return result.inserted_ids, len(result.inserted_ids)
+
+    async def fetch_neighbours(
+        self,
+        hits: list[dict[str, Any]],
+        window: int,
+        collection_name: str | None = None,
+        window_before: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Fetch neighbouring chunks for each hit in one round trip.
+
+        For every hit that carries metadata.source_file_id and metadata.chunk_index:
+        - `window` successor chunks  (chunk_index in (cidx, cidx+window])
+        - `window_before` predecessor chunks (chunk_index in [cidx-window_before, cidx))
+        A single $or query covers all conditions regardless of hit count.
+        """
+        if (window <= 0 and window_before <= 0) or not hits:
+            return []
+        collection = self._coll(collection_name)
+        if collection is None:
+            return []
+
+        conditions = []
+        for hit in hits:
+            meta = hit.get("metadata") or {}
+            sfid = meta.get("source_file_id")
+            cidx = meta.get("chunk_index")
+            if sfid is None or cidx is None:
+                continue
+            index_filter: dict = {}
+            if window > 0 and window_before > 0:
+                index_filter = {"$gt": cidx - window_before - 1, "$lte": cidx + window, "$ne": cidx}
+            elif window > 0:
+                index_filter = {"$gt": cidx, "$lte": cidx + window}
+            else:
+                index_filter = {"$gte": cidx - window_before, "$lt": cidx}
+            conditions.append({
+                "metadata.source_file_id": sfid,
+                "metadata.chunk_index": index_filter,
+                "metadata.isactive": True,
+            })
+
+        if not conditions:
+            return []
+
+        cursor = collection.find(
+            {"$or": conditions},
+            {TEXT_FIELD: 1, "metadata": 1, "_id": 0},
+        )
+        total_window = window + window_before
+        docs = await cursor.to_list(length=len(hits) * max(total_window, 1))
+        return [to_hit(doc, 0.0) for doc in docs]
 
     async def deactivate_data_by_source_id(
         self,

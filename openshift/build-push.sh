@@ -2,13 +2,13 @@
 # Builds the images and pushes them to Quay. Run on a machine with docker that can reach the registry.
 #
 #   docker login quay-quay-registry.apps.dda-desc-az1-01.desccii.local
-#   ./openshift/build-push.sh v1               # all of them
-#   ./openshift/build-push.sh v1 main-service  # one: main-service | indexing | frontend | tika
+#   ./openshift/build-push.sh v1                 # all of them
+#   ./openshift/build-push.sh v1 chatbot-service # one: chatbot-service | frontend | tika
 #
-# The frontend has the API address baked in at build time: API_URL below must be the main-service route in 08-routes.yaml.
+# The frontend has the API address baked in at build time: API_URL must be the chatbot-service route in 08-routes.yaml.
 set -euo pipefail
 
-TAG="${1:?usage: build-push.sh <image-tag> [main-service|indexing|frontend|tika]}"
+TAG="${1:?usage: build-push.sh <image-tag> [chatbot-service|frontend|tika]}"
 ONLY="${2:-all}"
 
 REGISTRY="${REGISTRY:-quay-quay-registry.apps.dda-desc-az1-01.desccii.local/dda-desc}"
@@ -34,20 +34,24 @@ build() {  # <name> <context> [extra docker build args...]
   docker push "$REGISTRY/$name:$TAG"
 }
 
-want main-service && build chatbot-main-service main-service-chatbot \
-  --build-arg BASE_REGISTRY="$BASE_REGISTRY" --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_TRUSTED_HOST="$PIP_TRUSTED_HOST"
+# Merged service: HTTP API + ingest worker share one image.
+if want chatbot-service; then
+  args=(--build-arg BASE_REGISTRY="$BASE_REGISTRY" --build-arg EPEL_RPM_URL="$EPEL_RPM_URL" --build-arg OCR_MODE=optional)
+  [ -n "$PIP_INDEX_URL" ]    && args+=(--build-arg PIP_INDEX_URL="$PIP_INDEX_URL")
+  [ -n "$PIP_TRUSTED_HOST" ] && args+=(--build-arg PIP_TRUSTED_HOST="$PIP_TRUSTED_HOST")
+  build chatbot-service chatbot-service "${args[@]}"
+fi
 
-# EMBEDDING_MODE=remote: the embedding model is called over the LiteLLM proxy, so no torch / model is baked in.
-want indexing && build chatbot-parsing-indexing-service parsing-indexing-service \
-  --build-arg BASE_REGISTRY="$BASE_REGISTRY" --build-arg PIP_INDEX_URL="$PIP_INDEX_URL" --build-arg PIP_TRUSTED_HOST="$PIP_TRUSTED_HOST" \
-  --build-arg EPEL_RPM_URL="$EPEL_RPM_URL" --build-arg EMBEDDING_MODE=remote --build-arg OCR_MODE=optional
+if want frontend; then
+  args=(--build-arg BASE_REGISTRY="$BASE_REGISTRY" --build-arg BUILD_SCRIPT=build:local --build-arg VITE_API_BASE_URL="$API_URL")
+  [ -n "$NODE_IMAGE" ]   && args+=(--build-arg NODE_IMAGE="$NODE_IMAGE")
+  [ -n "$NGINX_IMAGE" ]  && args+=(--build-arg NGINX_IMAGE="$NGINX_IMAGE")
+  [ -n "$NPM_REGISTRY" ] && args+=(--build-arg NPM_REGISTRY="$NPM_REGISTRY")
+  build chatbot-frontend FE "${args[@]}"
+fi
 
-want frontend && build chatbot-frontend FE \
-  --build-arg BASE_REGISTRY="$BASE_REGISTRY" --build-arg NODE_IMAGE="$NODE_IMAGE" --build-arg NGINX_IMAGE="$NGINX_IMAGE" \
-  --build-arg NPM_REGISTRY="$NPM_REGISTRY" --build-arg BUILD_SCRIPT=build:local --build-arg VITE_API_BASE_URL="$API_URL"
-
-# Tika is someone else's image: copy it into Quay so the cluster does not need internet. The tag is fixed (4.0.0),
-# not $TAG: 09-deployment-tika.yaml refers to it by that.
+# Tika is someone else's image: copy it into Quay so the cluster does not need internet.
+# The tag is fixed (4.0.0), not $TAG: 09-deployment-tika.yaml refers to it by that.
 if want tika; then
   echo "==> $REGISTRY/tika:4.0.0"
   docker pull --platform linux/amd64 "$TIKA_SOURCE"
@@ -55,4 +59,4 @@ if want tika; then
   docker push "$REGISTRY/tika:4.0.0"
 fi
 
-echo "Pushed tag $TAG. Next:  ./openshift/deploy.sh $TAG"
+echo "Pushed tag $TAG.  Next:  ./openshift/deploy.sh $TAG"

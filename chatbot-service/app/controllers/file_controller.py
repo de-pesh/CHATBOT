@@ -202,13 +202,12 @@ class FileController:
                     "mongo_warning": mongo_error,
                 }
         # If the deleted file was the latest version, the one before it becomes the latest again.
-        _lang = (file_details.document_language or DocumentLanguage.EN).value
+        # No collection_name: sync_document will stamp all language collections so is_latest is
+        # correct even when the chunks' actual collection differs from document_language in SQL.
         _settings = get_settings()
-        await sync_quietly(
-            self.db_service, _settings, file_details.document_key,
-            collection_name=collection_name_for(_lang, _settings),
-        )
-        if _lang in (DocumentLanguage.AR.value, DocumentLanguage.MIXED.value):
+        await sync_quietly(self.db_service, _settings, file_details.document_key)
+        _doc_lang = (file_details.document_language or DocumentLanguage.EN).value
+        if _doc_lang in (DocumentLanguage.AR.value, DocumentLanguage.MIXED.value):
             try:
                 from app.services.terminology_store import delete_terms
                 await delete_terms(_settings, file_id)

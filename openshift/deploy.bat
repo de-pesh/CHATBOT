@@ -6,7 +6,7 @@ REM   openshift\build-push.bat v1
 REM   openshift\deploy.bat v1
 REM
 REM Usage: openshift\deploy.bat <image-tag> [namespace]
-REM Namespace defaults to ai-dca.
+REM Namespace defaults to ai-dca. Re-running is safe.
 
 setlocal enabledelayedexpansion
 
@@ -55,54 +55,57 @@ IF ERRORLEVEL 1 (
     echo.
 )
 
-REM ---- skip PVC when STORAGE_TYPE != local ------------------------------------
+REM ---- skip PVC when STORAGE_TYPE != local, or when it already exists --------
 findstr /c:"STORAGE_TYPE: ""local""" 02-configmap.yaml >nul 2>&1
-IF NOT ERRORLEVEL 1 (
-    CALL :apply 03-pvc.yaml
+IF ERRORLEVEL 1 (
+    echo --^> skipping 03-pvc.yaml  ^(STORAGE_TYPE != local^)
 ) ELSE (
-    echo --^> skipping 03-pvc.yaml  ^(STORAGE_TYPE=quay^)
+    oc get pvc chatbot-file-store -n %NS% >nul 2>&1
+    IF NOT ERRORLEVEL 1 (
+        echo --^> skipping 03-pvc.yaml  ^(PVC already exists - cannot resize an existing claim^)
+    ) ELSE (
+        CALL :apply 03-pvc.yaml
+    )
 )
 
 REM ---- apply manifests in order -----------------------------------------------
 CALL :apply 01-secrets.yaml
 CALL :apply 02-configmap.yaml
 CALL :apply 07-services.yaml
-CALL :apply 05-deployment-parsing-indexing-service.yaml
+CALL :apply 04-deployment-chatbot-service.yaml
 CALL :apply 05b-deployment-kb-worker.yaml
-CALL :apply 04-deployment-main-service.yaml
 CALL :apply 08-routes.yaml
 CALL :apply 11-networkpolicy.yaml
 
 REM ---- restart pods so config changes are picked up on a same-tag redeploy ---
-FOR %%D IN (parsing-indexing-service kb-worker main-service) DO (
+FOR %%D IN (chatbot-service kb-worker) DO (
     oc rollout restart deploy/%%D -n %NS% >nul 2>&1
 )
 
 REM ---- wait for rollouts ------------------------------------------------------
-FOR %%D IN (parsing-indexing-service kb-worker main-service) DO (
+FOR %%D IN (chatbot-service kb-worker) DO (
     echo --^> waiting for %%D ...
     oc rollout status deploy/%%D -n %NS% --timeout=900s
     IF ERRORLEVEL 1 ( echo ROLLOUT FAILED: %%D & exit /b 1 )
 )
 
 REM ---- print result -----------------------------------------------------------
-FOR /F %%H IN ('oc get route main-service -n %NS% -o jsonpath={.spec.host} 2^>nul') DO SET _API=%%H
-FOR /F %%H IN ('oc get route frontend     -n %NS% -o jsonpath={.spec.host} 2^>nul') DO SET _UI=%%H
+FOR /F %%H IN ('oc get route chatbot-service -n %NS% -o jsonpath={.spec.host} 2^>nul') DO SET _API=%%H
+FOR /F %%H IN ('oc get route frontend        -n %NS% -o jsonpath={.spec.host} 2^>nul') DO SET _UI=%%H
 echo.
 echo Deployed.
 echo   UI  : https://%_UI%
 echo   API : https://%_API%/docs
 echo.
-echo One-time: create user accounts (only needed on a fresh namespace):
-echo   oc exec -n %NS% deploy/main-service -- python scripts/create_superuser.py --email admin@example.com --first-name Admin --last-name User --password ^<choose^> --role admin
+echo Logs:
+echo   oc logs -f -n %NS% deploy/chatbot-service
+echo   oc logs -f -n %NS% deploy/kb-worker
 echo.
 GOTO :eof
 
 REM ---- subroutine: apply one manifest, substituting ^<TAG^> --------------------
 :apply
     echo --^> %~1
-    REM powershell is used here only for the ^<TAG^> text substitution; the result
-    REM is piped straight to oc apply. This is an inline command, not a .ps1 file.
     powershell -NoProfile -Command "(Get-Content '%~1') -replace '<TAG>','%TAG%' | oc apply -n %NS% -f -"
     IF ERRORLEVEL 1 ( echo FAILED: %~1 & exit /b 1 )
     GOTO :eof

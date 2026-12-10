@@ -95,6 +95,22 @@ class VectorStore(ABC):
     ) -> int:
         """Permanently removes every chunk of one document. Returns the count deleted."""
 
+    async def fetch_neighbours(
+        self,
+        hits: list[dict[str, Any]],
+        window: int,
+        collection_name: str | None = None,
+        window_before: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Fetch neighbouring chunks (by chunk_index) for each hit.
+
+        `window` controls how many successors are fetched (chunk_index > hit_index).
+        `window_before` controls how many predecessors are fetched (chunk_index < hit_index).
+        Only chunks from the same source_file_id are returned.
+        Default no-op; override in backends that support it.
+        """
+        return []
+
     async def fetch_chunks_for_version(
         self,
         source_file_id: str,
