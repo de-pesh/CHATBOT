@@ -414,21 +414,27 @@ async def update_file_status(
         mongo_note = "File has no vector_store_file_id — not yet indexed; no chunks moved."
         logger.warning("update_file_status: file %s has no vector_store_file_id; skipping MongoDB move.", file_id)
     else:
-        lang = (file_record.document_language or DocumentLanguage.EN).value
-        active_col = collection_name_for(lang, settings)
-        disabled_col = disabled_collection_name_for(lang, settings)
-        from_col = disabled_col if is_active else active_col
-        to_col = active_col if is_active else disabled_col
+        # Scan ALL language collection pairs (en, ar, mixed) so chunks are found
+        # even when the file's document_language in SQL differs from the collection
+        # the chunks actually landed in during indexing.
         store = await search.store()
-        chunks_moved = await store.move_chunks_by_source_id(vector_store_file_id, from_col, to_col)
+        lang_pairs = [
+            (collection_name_for(_l, settings), disabled_collection_name_for(_l, settings))
+            for _l in ("en", "ar", "mixed")
+        ]
+        for _active_col, _disabled_col in lang_pairs:
+            _from = _disabled_col if is_active else _active_col
+            _to = _active_col if is_active else _disabled_col
+            n = await store.move_chunks_by_source_id(vector_store_file_id, _from, _to)
+            chunks_moved += n
         if chunks_moved == 0:
             mongo_note = (
-                f"No chunks found in '{from_col}' for vector_store_file_id={vector_store_file_id}. "
-                "They may already be in the target collection or were never indexed."
+                f"No chunks found in any source collection for vector_store_file_id={vector_store_file_id}. "
+                "They may already be in the target collection or the file was never indexed."
             )
             logger.warning(
-                "update_file_status: 0 chunks moved for file %s (vsid=%s) from '%s' → '%s'.",
-                file_id, vector_store_file_id, from_col, to_col,
+                "update_file_status: 0 chunks moved for file %s (vsid=%s); searched all language pairs.",
+                file_id, vector_store_file_id,
             )
 
     try:
@@ -437,17 +443,20 @@ async def update_file_status(
             [file_id, is_active, current_user.email],
         )
     except Exception as e:
-        # SQL update failed after MongoDB move succeeded — attempt to reverse the
-        # move so the two stores stay consistent, then surface the error.
-        if vector_store_file_id:
+        # SQL update failed after MongoDB move succeeded — attempt to reverse all
+        # moves so the two stores stay consistent, then surface the error.
+        if vector_store_file_id and chunks_moved > 0:
             try:
                 store = await search.store()
-                await store.move_chunks_by_source_id(vector_store_file_id, to_col, from_col)
+                for _active_col, _disabled_col in lang_pairs:
+                    _from = _disabled_col if is_active else _active_col
+                    _to = _active_col if is_active else _disabled_col
+                    await store.move_chunks_by_source_id(vector_store_file_id, _to, _from)
             except Exception:
                 logger.error(
-                    "MongoDB/SQL divergence: chunks for file %s were moved to '%s' "
-                    "but SQL update failed and rollback move also failed. Manual repair needed.",
-                    file_id, to_col, exc_info=True,
+                    "MongoDB/SQL divergence: chunks for file %s were moved but "
+                    "SQL update failed and rollback also failed. Manual repair needed.",
+                    file_id, exc_info=True,
                 )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

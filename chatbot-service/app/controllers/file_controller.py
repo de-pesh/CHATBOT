@@ -169,20 +169,23 @@ class FileController:
             # whole delete because the vector store is unreachable would
             # leave the caller with no way to retry.
             #
-            # Chunks must be removed from BOTH the active and disabled collections.
-            # A file that was disabled before deletion has its chunks in the disabled
-            # collection; targeting only the active one leaves them orphaned.
+            # Scan ALL language collections (en, ar, mixed) in both active and
+            # disabled variants.  The file's document_language in SQL may differ
+            # from where chunks actually landed (e.g. language detected during
+            # indexing vs. a later SQL update), so targeting only the declared
+            # language leaves chunks in other collections orphaned and still
+            # searchable.
             try:
                 settings = get_settings()
-                lang = (file_details.document_language or DocumentLanguage.EN).value
                 vsid = file_details.vector_store_file_id
-                for col in (collection_name_for(lang, settings), disabled_collection_name_for(lang, settings)):
-                    result_msg = await kb_service.delete_document(settings, vsid, collection_name=col)
-                    m = re.search(r"Deleted (\d+) chunk", result_msg)
-                    if m:
-                        chunks_deleted += int(m.group(1))
+                for _lang in ("en", "ar", "mixed"):
+                    for col in (collection_name_for(_lang, settings), disabled_collection_name_for(_lang, settings)):
+                        result_msg = await kb_service.delete_document(settings, vsid, collection_name=col)
+                        m = re.search(r"Deleted (\d+) chunk", result_msg)
+                        if m:
+                            chunks_deleted += int(m.group(1))
                 logger.info(
-                    "delete_file: removed %d chunk(s) for file %s (vsid=%s).",
+                    "delete_file: removed %d chunk(s) for file %s (vsid=%s) across all collections.",
                     chunks_deleted, file_id, vsid,
                 )
             except Exception as e:
