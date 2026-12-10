@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 from datetime import date
 from io import BytesIO
 from uuid import uuid4
@@ -360,22 +361,30 @@ async def delete_file(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"'{file_id}' is neither an integer file ID nor a knowledge-base UUID.",
         ) from exc
+    extra: dict = {}
     if kind == "sql":
-        await controller.delete_file(identifier, current_user.email)
+        result = await controller.delete_file(identifier, current_user.email)
         message = "File record deleted successfully"
+        extra = {k: v for k, v in result.items() if k != "message"}
     elif (owning_file_id := await controller.find_file_id_by_vector_store_file_id(identifier)) is not None:
-        await controller.delete_file(owning_file_id, current_user.email)
+        result = await controller.delete_file(owning_file_id, current_user.email)
         message = f"Knowledge-base document {file_id} and its file record ({owning_file_id}) deleted successfully"
+        extra = {k: v for k, v in result.items() if k != "message"}
     else:
         # No SQL record — try every language collection (active and disabled) so orphans are fully cleaned.
+        orphan_chunks = 0
         for _lang in ("en", "ar", "mixed"):
             for _col in (collection_name_for(_lang, settings), disabled_collection_name_for(_lang, settings)):
-                await kb_service.delete_document(settings, identifier, collection_name=_col)
+                r = await kb_service.delete_document(settings, identifier, collection_name=_col)
+                m = re.search(r"Deleted (\d+) chunk", r)
+                if m:
+                    orphan_chunks += int(m.group(1))
         message = f"Knowledge-base document {file_id} deleted successfully"
+        extra = {"chunks_deleted": orphan_chunks}
     await record_audit(db_service, current_user.email, ACTION_FILE_DELETE, file_id, detail={"kind": kind})
     if catalog is not None:
         await catalog.refresh()
-    return JSONResponse(content={"message": message}, status_code=status.HTTP_200_OK)
+    return JSONResponse(content={"message": message, **extra}, status_code=status.HTTP_200_OK)
 
 
 @router.patch(
@@ -396,11 +405,15 @@ async def update_file_status(
 ) -> dict:
     is_active = status_state == FileLifecycleStatus.ACTIVE
     chunks_moved = 0
+    mongo_note: str | None = None
 
     file_record = await FileController(db_service).get_file_by_id(file_id)
     vector_store_file_id = file_record.vector_store_file_id
 
-    if vector_store_file_id:
+    if not vector_store_file_id:
+        mongo_note = "File has no vector_store_file_id — not yet indexed; no chunks moved."
+        logger.warning("update_file_status: file %s has no vector_store_file_id; skipping MongoDB move.", file_id)
+    else:
         lang = (file_record.document_language or DocumentLanguage.EN).value
         active_col = collection_name_for(lang, settings)
         disabled_col = disabled_collection_name_for(lang, settings)
@@ -408,6 +421,15 @@ async def update_file_status(
         to_col = active_col if is_active else disabled_col
         store = await search.store()
         chunks_moved = await store.move_chunks_by_source_id(vector_store_file_id, from_col, to_col)
+        if chunks_moved == 0:
+            mongo_note = (
+                f"No chunks found in '{from_col}' for vector_store_file_id={vector_store_file_id}. "
+                "They may already be in the target collection or were never indexed."
+            )
+            logger.warning(
+                "update_file_status: 0 chunks moved for file %s (vsid=%s) from '%s' → '%s'.",
+                file_id, vector_store_file_id, from_col, to_col,
+            )
 
     try:
         await db_service.call_procedure(
@@ -445,13 +467,16 @@ async def update_file_status(
     if catalog is not None:
         await catalog.refresh()
 
-    return {
+    response = {
         "file_id": file_id,
         "status": status_state.value,
         "is_active": is_active,
         "chunks_moved": chunks_moved,
         "updated_by": current_user.email,
     }
+    if mongo_note:
+        response["mongo_note"] = mongo_note
+    return response
 
 
 @router.post(
