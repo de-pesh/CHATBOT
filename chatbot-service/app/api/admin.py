@@ -165,9 +165,76 @@ async def get_chat_passages(history_id: str, db_service: DbDep) -> dict:
 
 
 @router.get(
+    "/files/{file_id}/mongo-status",
+    summary="MongoDB chunk counts across all collections for a file",
+    description=(
+        "Scans all 6 language collections (active + disabled for en/ar/mixed) and returns "
+        "chunk counts per collection for this file's vector_store_file_id. "
+        "Use this to diagnose orphaned chunks when delete/status-change appears not to work."
+    ),
+    dependencies=[Depends(require_admin)],
+)
+async def get_file_mongo_status(
+    file_id: int,
+    db_service: DbDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    from app.services.terminology_store import _get_db
+
+    result = await db_service.call_procedure(
+        StoredProcedures.FILTER_FILES, [file_id, None, None, None, 1, 1]
+    )
+    rows = result[0] if result else []
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"File {file_id} not found.")
+    row = rows[0]
+    vsid = row.get("vector_store_file_id")
+    lang = str(row.get("document_language") or "en").lower()
+    is_active = bool(row.get("is_active", True))
+
+    if not vsid:
+        return {
+            "file_id": file_id,
+            "vector_store_file_id": None,
+            "sql_language": lang,
+            "sql_is_active": is_active,
+            "collections": {},
+            "total_chunks": 0,
+            "note": "vector_store_file_id is NULL — file was never indexed or indexing failed before saving the ID.",
+        }
+
+    _, db = _get_db(settings)
+    if db is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "MongoDB not configured.")
+
+    collections = {}
+    total = 0
+    for _lang in ("en", "ar", "mixed"):
+        for col in (collection_name_for(_lang, settings), disabled_collection_name_for(_lang, settings)):
+            count = await db[col].count_documents({"metadata.source_file_id": vsid})
+            if count:
+                collections[col] = count
+                total += count
+
+    return {
+        "file_id": file_id,
+        "vector_store_file_id": vsid,
+        "sql_language": lang,
+        "sql_is_active": is_active,
+        "collections": collections,
+        "total_chunks": total,
+        "note": (
+            "Collections with 0 chunks are omitted. "
+            "If total_chunks > 0 and you just deleted this file, re-run DELETE — "
+            "the new code scans all collections."
+        ) if total else "No chunks found in any collection for this vector_store_file_id.",
+    }
+
+
+@router.get(
     "/files/{file_id}/chunks",
     summary="Inspect indexed chunks for a file",
-    description="Returns the first `limit` text chunks stored in MongoDB for this file.",
+    description="Returns the first `limit` text chunks stored in MongoDB for this file (scans all collections).",
 )
 async def get_file_chunks(
     file_id: int,
@@ -186,12 +253,10 @@ async def get_file_chunks(
     row = rows[0]
     vsid = row.get("vector_store_file_id")
     lang = str(row.get("document_language") or "en").lower()
-    is_active_file = row.get("is_active", True)
-    collection = collection_name_for(lang, settings) if is_active_file else disabled_collection_name_for(lang, settings)
 
     if not vsid:
         return {
-            "file_id": file_id, "language": lang, "collection": collection,
+            "file_id": file_id, "language": lang,
             "vector_store_file_id": None, "chunk_count": 0, "chunks": [],
             "note": "File has not been indexed yet (vector_store_file_id is null).",
         }
@@ -200,29 +265,42 @@ async def get_file_chunks(
     if db is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "MongoDB not configured.")
 
-    coll = db[collection]
-    docs = await coll.find(
-        {"metadata.source_file_id": vsid},
-        {"textContent": 1, "metadata.source_file_id": 1, "metadata.file_name": 1,
-         "metadata.isactive": 1, "metadata.is_latest": 1, "_id": 0},
-    ).limit(limit).to_list(length=limit)
-
-    total = await coll.count_documents({"metadata.source_file_id": vsid})
+    # Scan all 6 collections — the SQL language may not match where chunks landed.
+    all_docs: list[dict] = []
+    total = 0
+    found_in: list[str] = []
+    for _lang in ("en", "ar", "mixed"):
+        for col in (collection_name_for(_lang, settings), disabled_collection_name_for(_lang, settings)):
+            coll = db[col]
+            count = await coll.count_documents({"metadata.source_file_id": vsid})
+            if count:
+                total += count
+                found_in.append(f"{col}({count})")
+                remaining = limit - len(all_docs)
+                if remaining > 0:
+                    batch = await coll.find(
+                        {"metadata.source_file_id": vsid},
+                        {"textContent": 1, "metadata": 1, "_id": 0},
+                    ).limit(remaining).to_list(length=remaining)
+                    for d in batch:
+                        d["_collection"] = col
+                    all_docs.extend(batch)
 
     return {
         "file_id": file_id,
         "language": lang,
-        "collection": collection,
         "vector_store_file_id": vsid,
         "chunk_count": total,
-        "chunks_returned": len(docs),
+        "found_in_collections": found_in,
+        "chunks_returned": len(all_docs),
         "chunks": [
             {
+                "collection": d.get("_collection"),
                 "text_preview": (d.get("textContent") or "")[:300],
                 "isactive": (d.get("metadata") or {}).get("isactive"),
                 "is_latest": (d.get("metadata") or {}).get("is_latest"),
             }
-            for d in docs
+            for d in all_docs
         ],
     }
 
